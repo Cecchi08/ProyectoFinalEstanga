@@ -7,9 +7,9 @@ import { PERMISSIONS as P } from '../utils/access.util.js';
 import { grantSchema, selfProfileSchema, suspendSchema } from '../validators/admin.schemas.ts';
 import type { Database } from '../types/management.types.ts';
 
-export function adminRoutes(database: Database, authenticate: RequestHandler, mailer?: any): Router {
+export function adminRoutes(database: Database, authenticate: RequestHandler, mailer?: any, emailVerificationHours = 24): Router {
     const router = Router();
-    const controller = new AdminController(new AdminService(database, mailer));
+    const controller = new AdminController(new AdminService(database, mailer, emailVerificationHours));
     router.use(['/admin/users', '/admin/audit'], authenticate, requirePermission(P.usersManage), (_req, res, next) => {
         res.setHeader('Cache-Control', 'no-store'); next();
     });
@@ -17,8 +17,11 @@ export function adminRoutes(database: Database, authenticate: RequestHandler, ma
     router.use('/me/profiles', authenticate, (_req, res, next) => { res.setHeader('Cache-Control', 'no-store'); next(); });
     router.post('/me/profiles', controller.profiles);
     router.post('/me/profiles/activate', validateRequest(selfProfileSchema), controller.activate);
-    // Gestión administrativa de usuarios, roles, suspensiones y auditoría.
+    // Gestión administrativa de usuarios, roles, suspensiones, entradas (solo lectura) y auditoría.
     router.post('/admin/users', controller.users);
+    router.get('/admin/users/:id/tickets', controller.userTickets);
+    router.post('/admin/users/:id/tickets', controller.userTickets);
+    router.post('/admin/users/:id/resend-verification', controller.resendVerification);
     router.post('/admin/users/:id', controller.user);
     router.post('/admin/users/:id/roles', validateRequest(grantSchema), controller.grant);
     router.post('/admin/users/:id/roles/:role/delete', controller.revoke);

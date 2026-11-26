@@ -619,13 +619,6 @@ export function ArtistScreen() {
     <Page
       eyebrow="VENTI · PERFIL DE ARTISTA"
       title={artist ? artist.stage_name : "Perfil de artista"}
-      actions={
-        <Button
-          title="Volver a mis perfiles"
-          secondary
-          onPress={() => router.push("/artists")}
-        />
-      }
     >
       <ResourceState {...resource} retry={() => void resource.reload()} />
       <ActionFeedback action={action} />
@@ -866,7 +859,6 @@ export function PublicArtistScreen() {
     <Page
       eyebrow="VENTI · ARTISTA"
       title={artist?.stage_name ?? "Artista"}
-      actions={<Button title="Volver" secondary onPress={() => router.back()} />}
     >
       <ResourceState {...resource} retry={() => void resource.reload()} />
       {artist && (

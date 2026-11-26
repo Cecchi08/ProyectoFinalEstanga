@@ -4,6 +4,7 @@ import {
   Animated,
   AppState,
   Image,
+  Modal,
   Platform,
   Pressable,
   ScrollView,
@@ -1429,11 +1430,23 @@ export function ActionFeedback({
   );
 }
 
-export const dateLabel = (date: string) =>
-  new Date(date).toLocaleString("es-AR", {
-    dateStyle: "medium",
-    timeStyle: "short",
-  });
+export const dateLabel = (date: string | null | undefined) => {
+  if (!date) return "—";
+  const parsed = new Date(date);
+  if (Number.isNaN(parsed.getTime())) return "—";
+  try {
+    return parsed.toLocaleString("es-AR", {
+      dateStyle: "medium",
+      timeStyle: "short",
+      timeZone: "America/Argentina/Buenos_Aires",
+    });
+  } catch {
+    return parsed.toLocaleString("es-AR", {
+      dateStyle: "medium",
+      timeStyle: "short",
+    });
+  }
+};
 
 export const money = (amount: string | number) =>
   `$ ${Number(amount).toLocaleString("es-AR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -1660,5 +1673,125 @@ export function HoldIndicator({
           : `Reserva temporal por vencer (${formattedTarget})`}
       </Copy>
     </View>
+  );
+}
+
+// Modal accesible reutilizable para confirmaciones críticas y lectura de condiciones legales.
+export function ConfirmModal({
+  visible,
+  title,
+  subtitle,
+  children,
+  confirmLabel,
+  cancelLabel = "Cerrar",
+  danger = false,
+  busy = false,
+  onConfirm,
+  onClose,
+}: PropsWithChildren<{
+  visible: boolean;
+  title: string;
+  subtitle?: string;
+  confirmLabel?: string;
+  cancelLabel?: string;
+  danger?: boolean;
+  busy?: boolean;
+  onConfirm?: () => void;
+  onClose: () => void;
+}>) {
+  if (!visible) return null;
+  return (
+    <Modal
+      visible={visible}
+      transparent
+      animationType="fade"
+      onRequestClose={() => {
+        if (!busy) onClose();
+      }}
+    >
+      <View
+        style={{
+          flex: 1,
+          backgroundColor: "rgba(9, 9, 11, 0.72)",
+          justifyContent: "center",
+          alignItems: "center",
+          padding: 18,
+        }}
+      >
+        <View
+          accessibilityRole="alert"
+          style={{
+            width: "100%",
+            maxWidth: 540,
+            maxHeight: "88%",
+            backgroundColor: colors.surface,
+            borderRadius: radius.xl,
+            borderWidth: 1,
+            borderColor: colors.borderStrong,
+            padding: 20,
+            gap: 14,
+            boxShadow: shadows.card,
+          }}
+        >
+          <View style={{ gap: 4 }}>
+            <Text style={styles.heading}>{title}</Text>
+            {subtitle ? <Text style={styles.muted}>{subtitle}</Text> : null}
+          </View>
+          <ScrollView style={{ flexGrow: 0 }} contentContainerStyle={{ gap: 10 }}>
+            {children}
+          </ScrollView>
+          <View style={[styles.row, { justifyContent: "flex-end", paddingTop: 6, borderTopWidth: 1, borderColor: colors.border }]}>
+            <Pressable
+              accessibilityRole="button"
+              disabled={busy}
+              onPress={onClose}
+              style={({ pressed }) => ({
+                paddingVertical: 11,
+                paddingHorizontal: 16,
+                minHeight: 44,
+                borderRadius: radius.md,
+                borderWidth: 1,
+                borderColor: colors.borderStrong,
+                backgroundColor: pressed ? colors.secondaryHover : colors.secondary,
+                opacity: busy ? 0.5 : 1,
+                justifyContent: "center",
+              })}
+            >
+              <Text style={{ color: colors.onSecondary, fontWeight: "700", fontSize: 14 }}>
+                {cancelLabel}
+              </Text>
+            </Pressable>
+            {confirmLabel && onConfirm ? (
+              <Pressable
+                accessibilityRole="button"
+                disabled={busy}
+                onPress={onConfirm}
+                style={({ pressed }) => ({
+                  paddingVertical: 11,
+                  paddingHorizontal: 18,
+                  minHeight: 44,
+                  borderRadius: radius.md,
+                  borderWidth: 1,
+                  borderColor: danger ? colors.danger : colors.primaryHover,
+                  backgroundColor: danger
+                    ? pressed
+                      ? colors.dangerBorder
+                      : colors.danger
+                    : pressed
+                      ? colors.primaryPressed
+                      : colors.primary,
+                  opacity: busy ? 0.55 : 1,
+                  justifyContent: "center",
+                })}
+              >
+                <Text style={{ color: danger ? colors.onDanger : colors.onPrimary, fontWeight: "700", fontSize: 14 }}>
+                  {busy ? "Procesando..." : confirmLabel}
+                </Text>
+              </Pressable>
+            ) : null}
+          </View>
+        </View>
+      </View>
+    </Modal>
   );
 }

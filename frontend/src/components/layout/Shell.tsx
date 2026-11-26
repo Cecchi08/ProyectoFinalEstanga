@@ -209,7 +209,24 @@ export default function Shell() {
     "/staff",
   ];
   const isRoot = rootPaths.includes(path);
-  const showFloatingBack = !isRoot && router.canGoBack();
+  const showFloatingBack = !isRoot;
+  const fallbackParent = (currentPath: string): string => {
+    if (currentPath.startsWith("/tickets/")) return "/tickets";
+    if (currentPath.startsWith("/purchases/")) return "/purchases";
+    if (currentPath.startsWith("/concerts/")) return "/cartelera";
+    if (currentPath.startsWith("/admin/users/")) return "/admin/users";
+    if (currentPath.startsWith("/admin/")) return "/admin";
+    if (currentPath.startsWith("/artists/")) return "/artists";
+    if (currentPath.startsWith("/artist/")) return "/cartelera";
+    if (currentPath.startsWith("/marketplace/quotes/")) return "/marketplace/quotes";
+    if (currentPath.startsWith("/marketplace/reservations/")) return "/marketplace/reservations";
+    if (currentPath.startsWith("/marketplace/venues/")) return "/marketplace";
+    if (currentPath.startsWith("/services/quotes/")) return "/services/quotes";
+    if (currentPath.startsWith("/services/")) return "/services";
+    if (currentPath === "/account-details" || currentPath === "/profiles") return "/profile";
+    if (currentPath.startsWith("/organizer/")) return "/organizer";
+    return "/cartelera";
+  };
 
   // Verificación de selección de ruta para destacar el enlace correspondiente.
   const isSelected = (linkPath: string, pool: { path: string }[] = links) => {
@@ -604,10 +621,16 @@ export default function Shell() {
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="Volver a la pantalla anterior"
-              onPress={() => router.back()}
+              onPress={() => {
+                if (router.canGoBack()) {
+                  router.back();
+                } else {
+                  router.replace(fallbackParent(path));
+                }
+              }}
               style={({ pressed }) => ({
                 position: "absolute",
-                bottom: Math.max(insets.bottom + 18, 20),
+                bottom: Platform.OS === "web" ? 20 : Math.max(insets.bottom + 14, 18),
                 left: desktop ? 240 : 18,
                 zIndex: 90,
                 flexDirection: "row",

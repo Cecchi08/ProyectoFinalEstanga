@@ -122,7 +122,7 @@ export class SyncRepository {
         if (user?.id) {
             columns.push(
                 `(SELECT CONCAT(
-                    (SELECT CONCAT(COALESCE(u.status, ''), ':', ${ts('u.updated_at')}, ':', COALESCE(u.first_name, ''), ':', COALESCE(u.last_name, ''), ':', COALESCE(u.phone, '')) FROM users u WHERE u.id = ?),
+                    (SELECT CONCAT(COALESCE(u.status, ''), ':', ${ts('u.updated_at')}, ':', COALESCE(u.first_name, ''), ':', COALESCE(u.last_name, ''), ':', COALESCE(u.phone, ''), ':', ${ts('u.email_verified_at')}, ':', ${ts('u.last_login_at')}) FROM users u WHERE u.id = ?),
                     '|',
                     (SELECT CONCAT(COUNT(*), ':', COALESCE(BIT_XOR(ur.role_id), 0)) FROM user_roles ur WHERE ur.user_id = ?),
                     '|',
@@ -146,7 +146,8 @@ export class SyncRepository {
                     ${ts('MAX(t.updated_at)')}, ':',
                     COALESCE(SUM(t.status = 'VALID'), 0), ':',
                     COALESCE(SUM(t.status = 'USED'), 0), ':',
-                    COALESCE(BIT_XOR(CRC32(CONCAT_WS('|', t.id, t.status, c.status, ${ts('t.updated_at')}, ${ts('c.updated_at')}))), 0)
+                    COALESCE(SUM(t.status = 'CANCELLED'), 0), ':',
+                    COALESCE(BIT_XOR(CRC32(CONCAT_WS('|', t.id, t.status, o.status, o.refund_status, c.status, ${ts('c.starts_at')}, ${ts('c.ends_at')}, ${ts('t.updated_at')}, ${ts('c.updated_at')}))), 0)
                 ) FROM tickets t JOIN order_items oi ON oi.id = t.order_item_id JOIN orders o ON o.id = oi.order_id JOIN concerts c ON c.id = t.concert_id WHERE o.user_id = ?) AS tickets`,
             );
             params.push(user.id, user.id, user.id, user.id);
@@ -288,13 +289,17 @@ export class SyncRepository {
             if (can(user, P.usersManage)) {
                 columns.push(
                     `(SELECT CONCAT(
-                        (SELECT CONCAT(COUNT(*), ':', ${ts('MAX(updated_at)')}, ':', COALESCE(BIT_XOR(CRC32(CONCAT_WS('|', id, status, ${ts('updated_at')}))), 0)) FROM users),
+                        (SELECT CONCAT(COUNT(*), ':', ${ts('MAX(updated_at)')}, ':', ${ts('MAX(email_verified_at)')}, ':', ${ts('MAX(last_login_at)')}, ':', COALESCE(BIT_XOR(CRC32(CONCAT_WS('|', id, status, ${ts('email_verified_at')}, ${ts('last_login_at')}, ${ts('updated_at')}))), 0)) FROM users),
                         '|',
                         (SELECT CONCAT(COUNT(*), ':', COALESCE(BIT_XOR(CRC32(CONCAT_WS('|', user_id, role_id))), 0)) FROM user_roles),
                         '|',
                         (SELECT CONCAT(COUNT(*), ':', COALESCE(BIT_XOR(CRC32(CONCAT_WS('|', id, status, ${ts('decided_at')}))), 0)) FROM profile_requests),
                         '|',
-                        (SELECT CONCAT(COUNT(*), ':', COALESCE(MAX(id), 0)) FROM admin_audit_log)
+                        (SELECT CONCAT(COUNT(*), ':', COALESCE(MAX(id), 0)) FROM admin_audit_log),
+                        '|',
+                        (SELECT CONCAT(COUNT(*), ':', ${ts('MAX(updated_at)')}, ':', COALESCE(SUM(status = 'USED'), 0), ':', COALESCE(SUM(status = 'CANCELLED'), 0)) FROM tickets),
+                        '|',
+                        (SELECT CONCAT(COUNT(*), ':', ${ts('MAX(updated_at)')}, ':', COALESCE(SUM(status = 'CANCELLED'), 0)) FROM concerts)
                     )) AS admin_users`,
                 );
             }

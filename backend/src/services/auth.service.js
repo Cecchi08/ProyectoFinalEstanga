@@ -90,6 +90,8 @@ export class AuthService {
             if (user.password_hash !== snapshot.password_hash)
                 throw unauthorized();
             this.verified(user);
+            if (typeof repo.recordLogin === 'function') await repo.recordLogin(user.id);
+            user.last_login_at = new Date();
             console.info('[AUTH_STAGE:login:issue_start]');
             return this.issue(repo, user);
         });
@@ -254,6 +256,8 @@ export class AuthService {
             const user = await repo.findUserById(id, true);
             this.active(user);
             this.verified(user);
+            if (typeof repo.recordLogin === 'function') await repo.recordLogin(user.id);
+            user.last_login_at = new Date();
             return this.issue(repo, user);
         });
     }

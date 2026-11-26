@@ -211,6 +211,8 @@ export interface User {
   email: string;
   avatar_url?: string | null;
   email_verified_at: string | null;
+  created_at?: string;
+  last_login_at?: string | null;
 }
 export interface Session {
   user: User;
@@ -229,6 +231,10 @@ export interface Envelope<T> {
   success: true;
   data: T;
   pagination?: Pagination;
+  summary?: {
+    upcoming_total?: number;
+    history_total?: number;
+  };
 }
 export interface Notification {
   id: string;
@@ -315,13 +321,50 @@ export interface ConcertArtist {
   slug?: string;
   image_url?: string | null;
 }
+export type WithdrawalCategory =
+  | "LEGAL_WITHDRAWAL"
+  | "EVENT_CANCELLED"
+  | "ALREADY_USED"
+  | "ALREADY_WITHDRAWN"
+  | "EVENT_PASSED"
+  | "TOO_CLOSE_TO_EVENT"
+  | "WINDOW_EXPIRED"
+  | "NOT_ELIGIBLE";
+
+export interface WithdrawalEvaluation {
+  eligible: boolean;
+  category: WithdrawalCategory;
+  reason: string;
+  legal_basis: string;
+  reference_at: string | null;
+  ten_day_deadline_at: string | null;
+  anticipation_deadline_at: string | null;
+  effective_deadline_at: string | null;
+}
+
+export interface TicketCancellationInfo {
+  mode: string;
+  reason?: string;
+  requested_at: string | null;
+  refund_status: string;
+  refund_amount?: string | null;
+  simulated?: boolean;
+}
+
 export interface Purchase {
   id: string;
   public_code?: string;
+  concert_id?: string | null;
   concert_name?: string | null;
+  concert_status?: string | null;
   artist_name?: string | null;
   venue_name?: string | null;
   start_datetime?: string | null;
+  end_datetime?: string | null;
+  rescheduled_at?: string | null;
+  is_past?: boolean;
+  is_rescheduled?: boolean;
+  withdrawal?: WithdrawalEvaluation;
   status: string;
   total: string;
   subtotal?: string | null;
@@ -330,6 +373,7 @@ export interface Purchase {
   promotion_id?: string | null;
   promotion_code?: string | null;
   created_at: string;
+  confirmed_at?: string | null;
   expires_at: string | null;
   refund_status?: "NONE" | "REFUNDED";
   refunded_at?: string | null;
@@ -379,13 +423,61 @@ export interface Ticket {
   id: string;
   status: string;
   qr_token: string;
+  used_at?: string | null;
+  created_at?: string;
+  purchase_id?: string;
+  purchase_public_code?: string;
+  purchase_status?: string;
+  purchase_confirmed_at?: string | null;
+  purchase_created_at?: string;
+  purchase_refund_status?: "NONE" | "REFUNDED";
+  purchase_refunded_at?: string | null;
+  unit_price?: string;
+  item_quantity?: number;
   concert_id: string;
   concert_name: string;
   concert_status: string;
   start_datetime: string;
+  end_datetime?: string | null;
   venue_name: string | null;
   venue_address: string | null;
   ticket_type_name: string;
+  is_past?: boolean;
+  is_usable?: boolean;
+  is_rescheduled?: boolean;
+  rescheduled_at?: string | null;
+  withdrawal?: WithdrawalEvaluation;
+  cancellation_info?: TicketCancellationInfo | null;
+  simulated?: boolean;
+  notice?: string;
+}
+
+// Vista administrativa de solo lectura: nunca incluye qr_token ni secretos de validación.
+export interface AdminUserTicket {
+  id: string;
+  ticket_reference: string;
+  status: string;
+  used_at: string | null;
+  created_at: string;
+  concert_id: string;
+  concert_name: string;
+  concert_image_url: string | null;
+  concert_status: string;
+  start_datetime: string;
+  end_datetime: string | null;
+  venue_name: string | null;
+  venue_address: string | null;
+  city_name: string | null;
+  ticket_type_name: string;
+  order_item_quantity: number;
+  purchase_id: string;
+  purchase_public_code: string;
+  purchase_status: string;
+  purchased_at: string;
+  refund_status: "NONE" | "REFUNDED";
+  refunded_at: string | null;
+  is_past: boolean;
+  cancellation_info: TicketCancellationInfo | null;
 }
 export interface Attendee {
   ticket_id: string;
@@ -490,17 +582,21 @@ export type AuditAction =
   | "ORDER_PAYMENT_APPROVED"
   | "ORDER_PAYMENT_REJECTED"
   | "ORDER_REFUNDED"
+  | "ORDER_CANCELLED"
+  | "TICKET_WITHDRAWN"
   | "SERVICE_PROVIDER_VERIFIED"
   | "SERVICE_PROVIDER_UNVERIFIED"
   | "ESTABLISHMENT_APPROVED"
   | "ESTABLISHMENT_REJECTED"
   | "CONCERT_PUBLISHED"
   | "CONCERT_CANCELLED"
+  | "CONCERT_RESCHEDULED"
   | "RESERVATION_REFUNDED"
   | "PROFILE_REQUESTED"
   | "PROFILE_REQUEST_APPROVED"
-  | "PROFILE_REQUEST_REJECTED";
-export type AuditEntity = "USER" | "ORDER" | "SERVICE_PROVIDER" | "ESTABLISHMENT" | "CONCERT" | "RESERVATION" | "PROFILE_REQUEST";
+  | "PROFILE_REQUEST_REJECTED"
+  | "VERIFICATION_RESENT";
+export type AuditEntity = "USER" | "ORDER" | "TICKET" | "SERVICE_PROVIDER" | "ESTABLISHMENT" | "CONCERT" | "RESERVATION" | "PROFILE_REQUEST" | "PROMOTION";
 export interface AuditEntry {
   id: string;
   action: AuditAction;

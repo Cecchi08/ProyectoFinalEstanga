@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import type { PoolConnection, ResultSetHeader, RowDataPacket } from 'mysql2/promise';
 import type { Row, Value, TicketRow, ConcertRow } from '../types/management.types.ts';
-import type { PageQuery } from '../validators/commerce.schemas.ts';
+import type { PageQuery, TicketQuery } from '../validators/commerce.schemas.ts';
 import { NotificationsRepository } from './notifications.repository.ts';
 import { ticketTypeSelect } from './management.repository.ts';
 import { audit, type AuditEntry } from './audit.repository.ts';
@@ -32,18 +32,31 @@ const effectiveStatus = `CASE WHEN o.status = 'PENDING' AND (o.expires_at IS NUL
 const purchaseSelect = `SELECT o.id, o.public_code, o.user_id, ${effectiveStatus} AS status, o.expires_at, o.confirmed_at, o.cancelled_at,
     o.refund_status, o.refunded_at, o.created_at, o.total_amount AS total, o.currency,
     COALESCE(o.subtotal_amount, o.total_amount) AS subtotal, o.discount_amount AS discount, o.promotion_code,
+    (SELECT c.id FROM order_items oi JOIN concerts c ON c.id = oi.concert_id WHERE oi.order_id = o.id LIMIT 1) AS concert_id,
     (SELECT c.title FROM order_items oi JOIN concerts c ON c.id = oi.concert_id WHERE oi.order_id = o.id LIMIT 1) AS concert_name,
+    (SELECT c.status FROM order_items oi JOIN concerts c ON c.id = oi.concert_id WHERE oi.order_id = o.id LIMIT 1) AS concert_status,
     (SELECT c.artist_name FROM order_items oi JOIN concerts c ON c.id = oi.concert_id WHERE oi.order_id = o.id LIMIT 1) AS artist_name,
     (SELECT c.venue_name FROM order_items oi JOIN concerts c ON c.id = oi.concert_id WHERE oi.order_id = o.id LIMIT 1) AS venue_name,
-    (SELECT c.starts_at FROM order_items oi JOIN concerts c ON c.id = oi.concert_id WHERE oi.order_id = o.id LIMIT 1) AS start_datetime
+    (SELECT c.starts_at FROM order_items oi JOIN concerts c ON c.id = oi.concert_id WHERE oi.order_id = o.id LIMIT 1) AS start_datetime,
+    (SELECT c.ends_at FROM order_items oi JOIN concerts c ON c.id = oi.concert_id WHERE oi.order_id = o.id LIMIT 1) AS end_datetime,
+    (SELECT MAX(al.created_at) FROM order_items oi JOIN admin_audit_log al ON al.entity_type = 'CONCERT' AND al.entity_id = oi.concert_id AND al.action = 'CONCERT_RESCHEDULED' WHERE oi.order_id = o.id) AS rescheduled_at
     FROM orders o`;
 const ticketJoins = `FROM tickets t JOIN order_items oi ON oi.id = t.order_item_id JOIN orders o ON o.id = oi.order_id
     JOIN ticket_types tt ON tt.id = t.ticket_type_id JOIN concerts c ON c.id = t.concert_id`;
-const ticketSelect = `SELECT t.id, t.order_item_id AS purchase_item_id, t.qr_token, t.status, t.used_at, t.created_at,
-    o.id AS purchase_id, tt.id AS ticket_type_id, tt.name AS ticket_type_name,
+const ticketSelect = `SELECT t.id, t.order_item_id AS purchase_item_id, t.owner_user_id, t.qr_token, t.status, t.used_at, t.created_at,
+    o.id AS purchase_id, o.public_code AS purchase_public_code, ${effectiveStatus} AS purchase_status,
+    o.confirmed_at AS purchase_confirmed_at, o.created_at AS purchase_created_at, o.cancelled_at AS purchase_cancelled_at,
+    o.refund_status AS purchase_refund_status, o.refunded_at AS purchase_refunded_at,
+    o.total_amount AS purchase_total, COALESCE(o.subtotal_amount, o.total_amount) AS purchase_subtotal,
+    oi.unit_price, oi.quantity AS item_quantity,
+    tt.id AS ticket_type_id, tt.name AS ticket_type_name,
     c.id AS concert_id, c.title AS concert_name, c.status AS concert_status, c.starts_at AS start_datetime, c.ends_at AS end_datetime,
-    c.venue_id, c.venue_name, c.address_line AS venue_address
+    c.venue_id, c.venue_name, c.address_line AS venue_address,
+    (SELECT MAX(al.created_at) FROM admin_audit_log al WHERE al.entity_type = 'CONCERT' AND al.entity_id = c.id AND al.action = 'CONCERT_RESCHEDULED') AS rescheduled_at,
+    (SELECT al.details FROM admin_audit_log al WHERE ((al.entity_type = 'TICKET' AND al.entity_id = t.id AND al.action = 'TICKET_WITHDRAWN') OR (al.entity_type = 'ORDER' AND al.entity_id = o.id AND al.action = 'ORDER_REFUNDED')) ORDER BY al.id DESC LIMIT 1) AS cancellation_details,
+    (SELECT al.created_at FROM admin_audit_log al WHERE ((al.entity_type = 'TICKET' AND al.entity_id = t.id AND al.action = 'TICKET_WITHDRAWN') OR (al.entity_type = 'ORDER' AND al.entity_id = o.id AND al.action = 'ORDER_REFUNDED')) ORDER BY al.id DESC LIMIT 1) AS cancellation_at
     ${ticketJoins}`;
+const upcomingCondition = `(c.status <> 'FINISHED' AND COALESCE(c.ends_at, c.starts_at) >= UTC_TIMESTAMP())`;
 
 export class CommerceRepository {
     readonly notifications: NotificationsRepository;
@@ -105,7 +118,8 @@ export class CommerceRepository {
         return (await this.rows<PurchaseRow>(`${purchaseSelect} WHERE o.id = ?${ownerId ? ' AND o.user_id = ?' : ''}`, ownerId ? [id, ownerId] : [id]))[0];
     }
     async lockPurchase(id: string): Promise<PurchaseRow | undefined> {
-        return (await this.rows<PurchaseRow>(`SELECT id, user_id, status, expires_at, total_amount AS total, currency, promotion_id, promotion_code
+        return (await this.rows<PurchaseRow>(`SELECT id, user_id, status, expires_at, confirmed_at, created_at,
+            total_amount AS total, COALESCE(subtotal_amount, total_amount) AS subtotal, currency, promotion_id, promotion_code
             FROM orders WHERE id = ? FOR UPDATE`, [id]))[0];
     }
     // Simulated payments only: an outcome and a reference, never card or bank data.
@@ -163,15 +177,71 @@ export class CommerceRepository {
         return this.rows(`SELECT id, used_at FROM tickets WHERE order_item_id IN
             (SELECT id FROM order_items WHERE order_id = ?) ORDER BY id FOR UPDATE`, [id]);
     }
+    // Libera stock de una cantidad específica de entradas anuladas (el caller posee el lock).
+    async releaseStockCount(ticketTypeId: string, count: number): Promise<void> {
+        if (count <= 0) return;
+        await this.execute('UPDATE ticket_types SET quantity_sold = GREATEST(0, CAST(quantity_sold AS SIGNED) - ?) WHERE id = ?', [count, ticketTypeId]);
+    }
+    async activeItemTicketCounts(orderId: string): Promise<Map<string, number>> {
+        const rows = await this.rows<{ order_item_id: string; active_count: number }>(
+            `SELECT t.order_item_id, COUNT(*) AS active_count FROM tickets t
+             JOIN order_items oi ON oi.id = t.order_item_id
+             WHERE oi.order_id = ? AND t.status <> 'CANCELLED'
+             GROUP BY t.order_item_id`,
+            [orderId],
+        );
+        return new Map(rows.map(row => [String(row.order_item_id), Number(row.active_count)]));
+    }
+    async activeOrderTicketCount(orderId: string): Promise<number> {
+        const row = (await this.rows<{ total: number }>(
+            `SELECT COUNT(*) AS total FROM tickets t JOIN order_items oi ON oi.id = t.order_item_id
+             WHERE oi.order_id = ? AND t.status IN ('VALID', 'USED')`,
+            [orderId],
+        ))[0];
+        return Number(row?.total ?? 0);
+    }
+    async lockTicketForWithdrawal(id: string): Promise<Row | undefined> {
+        return (await this.rows(
+            `SELECT t.id, t.order_item_id, t.concert_id, t.ticket_type_id, t.owner_user_id, t.status, t.used_at, t.created_at,
+                oi.order_id AS purchase_id, oi.unit_price, oi.quantity AS item_quantity
+             FROM tickets t JOIN order_items oi ON oi.id = t.order_item_id
+             WHERE t.id = ? FOR UPDATE`,
+            [id],
+        ))[0];
+    }
+    async cancelSingleTicket(id: string): Promise<number> {
+        return this.execute(`UPDATE tickets SET status = 'CANCELLED' WHERE id = ? AND status = 'VALID' AND used_at IS NULL`, [id]);
+    }
+    async hasTicketWithdrawalAudit(ticketId: string): Promise<boolean> {
+        return (await this.rows(
+            `SELECT id FROM admin_audit_log WHERE entity_type = 'TICKET' AND entity_id = ? AND action = 'TICKET_WITHDRAWN' LIMIT 1`,
+            [ticketId],
+        )).length > 0;
+    }
+    async insertSystemNotification(userId: string, orderId: string, concertId: string, title: string, message: string): Promise<void> {
+        await this.execute(
+            `INSERT INTO notifications (user_id, type, concert_id, order_id, title, body) VALUES (?, 'SYSTEM', ?, ?, ?, ?)`,
+            [userId, concertId, orderId, title.slice(0, 200), message.slice(0, 1000)],
+        );
+    }
     // Anula todas las entradas/QR de una orden cancelada o reembolsada.
     async invalidateTickets(id: string): Promise<void> {
         await this.execute(`UPDATE tickets t JOIN order_items oi ON oi.id = t.order_item_id
             SET t.status = 'CANCELLED' WHERE oi.order_id = ?`, [id]);
     }
-    // Lista paginada de entradas del usuario autenticado.
-    async tickets(userId: string, query: PageQuery) {
-        const total = Number((await this.rows(`SELECT COUNT(*) AS total ${ticketJoins} WHERE o.user_id = ?`, [userId]))[0].total);
-        const data = await this.rows(`${ticketSelect} WHERE o.user_id = ? ORDER BY t.id DESC LIMIT ? OFFSET ?`,
+    // Lista paginada de entradas del usuario autenticado separada en próximas (cronológica) e historial (más recientes primero).
+    async tickets(userId: string, query: TicketQuery) {
+        const where: string[] = ['o.user_id = ?'];
+        if (query.section === 'upcoming') where.push(upcomingCondition);
+        if (query.section === 'history') where.push(`NOT ${upcomingCondition}`);
+        const clause = where.join(' AND ');
+        const total = Number((await this.rows(`SELECT COUNT(*) AS total ${ticketJoins} WHERE ${clause}`, [userId]))[0].total);
+        const orderBy = query.section === 'upcoming'
+            ? 'c.starts_at ASC, t.id ASC'
+            : query.section === 'history'
+              ? 'c.starts_at DESC, t.id DESC'
+              : `${upcomingCondition} DESC, CASE WHEN ${upcomingCondition} THEN c.starts_at END ASC, c.starts_at DESC, t.id DESC`;
+        const data = await this.rows(`${ticketSelect} WHERE ${clause} ORDER BY ${orderBy} LIMIT ? OFFSET ?`,
             [userId, String(query.limit), String((query.page - 1) * query.limit)]);
         return { data, total };
     }

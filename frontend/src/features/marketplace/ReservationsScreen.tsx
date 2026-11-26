@@ -129,7 +129,6 @@ export function ReservationScreen() {
     <Page
       eyebrow="VENTI · DETALLE DE RESERVA"
       title={reservation ? `Reserva ${reservation.public_code}` : "Reserva"}
-      actions={<Button title="Volver a reservas" secondary onPress={() => router.push("/marketplace/reservations")} />}
     >
       <ResourceState {...resource} retry={() => void resource.reload()} />
       <Notice message={notice} />

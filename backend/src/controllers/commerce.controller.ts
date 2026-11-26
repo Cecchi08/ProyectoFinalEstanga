@@ -2,7 +2,7 @@ import type { Request, Response } from 'express';
 import { AppError, unauthorized } from '../utils/app-error.util.js';
 import { CommerceService } from '../services/commerce.service.ts';
 import { idSchema } from '../validators/management.schemas.ts';
-import { idempotencyKeySchema, pageSchema, purchasePaymentSchema, promotionQuerySchema } from '../validators/commerce.schemas.ts';
+import { idempotencyKeySchema, pageSchema, purchasePaymentSchema, promotionQuerySchema, ticketQuerySchema, withdrawSchema } from '../validators/commerce.schemas.ts';
 
 // Helpers locales para extraer usuario autenticado, validar ID numérico de ruta y responder JSON estándar.
 const principal = (req: Request) => { if (!req.user) throw unauthorized(); return req.user; };
@@ -28,6 +28,11 @@ export class CommerceController {
     validatePromotion = async (req: Request, res: Response) => { ok(res, await this.service.validatePromotion(req.body, req.user)); };
     // Devuelve una entrada digital puntual con su token QR.
     ticket = async (req: Request, res: Response) => { ok(res, await this.service.ticket(id(req), principal(req))); };
+    // Procesa la solicitud de arrepentimiento de compra (Ley 24.240 / Disp. 954/2025) sobre una entrada puntual.
+    withdrawTicket = async (req: Request, res: Response) => {
+        const { reason } = withdrawSchema.parse(req.body ?? {});
+        ok(res, await this.service.withdrawTicket(id(req), principal(req), reason));
+    };
     // Ejecuta confirmación de pago (emite QR) o cancelación/reembolso sobre una orden.
     transition = (action: 'confirm' | 'cancel') => async (req: Request, res: Response) => {
         const outcome = action === 'confirm' ? purchasePaymentSchema.parse(req.body ?? {}).outcome : undefined;
@@ -39,8 +44,15 @@ export class CommerceController {
     };
     // Lista paginada de compras o entradas del usuario autenticado.
     list = (kind: 'purchases' | 'tickets') => async (req: Request, res: Response) => {
-        const query = pageSchema.parse(req.query && Object.keys(req.query).length ? req.query : req.body ?? {});
-        const result = await this.service[kind](principal(req), query);
+        const raw = req.query && Object.keys(req.query).length ? req.query : req.body ?? {};
+        if (kind === 'tickets') {
+            const query = ticketQuerySchema.parse(raw);
+            const result = await this.service.tickets(principal(req), query);
+            res.json({ success: true, data: result.data, pagination: { page: query.page, limit: query.limit, total: result.total, total_pages: Math.ceil(result.total / query.limit) } });
+            return;
+        }
+        const query = pageSchema.parse(raw);
+        const result = await this.service.purchases(principal(req), query);
         res.json({ success: true, data: result.data, pagination: { ...query, total: result.total, total_pages: Math.ceil(result.total / query.limit) } });
     };
     // Valida un código QR escaneado en puerta por personal Staff.

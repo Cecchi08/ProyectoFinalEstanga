@@ -10,11 +10,13 @@ import {
   formatCardNumber,
   validateSimulatedCard,
 } from "../concerts/purchaseAttempt";
+import { WithdrawalPolicyBanner } from "../tickets/WithdrawalNotice";
 import {
   ActionFeedback,
   BentoGrid,
   Button,
   Card,
+  ConfirmModal,
   Copy,
   Field,
   HoldIndicator,
@@ -190,7 +192,6 @@ export function PurchaseDetail() {
           ? `Referencia de operación ${purchase.public_code}`
           : "Resumen de entradas y comprobante digital"
       }
-      actions={<Button title="Mis compras" secondary onPress={() => router.push("/purchases")} />}
     >
       <ResourceState {...resource} retry={() => void resource.reload()} />
       {purchase && (
@@ -316,6 +317,7 @@ export function PurchaseDetail() {
                       <Copy muted>Procesando pago y emitiendo tus entradas...</Copy>
                     </View>
                   )}
+                  <WithdrawalPolicyBanner compact />
                   <View style={styles.row}>
                     <Button
                       title={action.busy ? "Procesando pago..." : "Pagar"}
@@ -329,25 +331,108 @@ export function PurchaseDetail() {
               <ActionFeedback action={action} />
               <Notice message={notice} />
 
+              {purchase.concert_status === "CANCELLED" && (
+                <Notice
+                  tone="warning"
+                  message="Evento cancelado por el organizador o la administración. No rige el límite de 10 días del arrepentimiento."
+                />
+              )}
+              {purchase.is_rescheduled && purchase.concert_status !== "CANCELLED" && (
+                <Notice
+                  tone="info"
+                  message="Este evento fue reprogramado. Revisá la nueva fecha del show antes de asistir o cancelar."
+                />
+              )}
+
               {purchase.status === "CONFIRMED" && (
                 <Button
                   title="Ver mis entradas y códigos QR"
                   onPress={() => router.push("/tickets")}
                 />
               )}
-              {["PENDING", "CONFIRMED"].includes(purchase.status) && (
+              {purchase.status === "PENDING" && (
                 <Button
-                  title={cancel ? "Sí, cancelar la compra" : "Cancelar compra"}
+                  title="Cancelar reserva pendiente"
                   danger
-                  secondary={!cancel}
+                  secondary
                   disabled={action.busy}
-                  onPress={() =>
-                    cancel ? void cancelPurchase() : setCancel(true)
-                  }
+                  onPress={() => setCancel(true)}
                 />
               )}
+              {purchase.status === "CONFIRMED" && !purchase.is_past && (
+                <>
+                  {purchase.concert_status === "CANCELLED" ? (
+                    <Button
+                      title="Solicitar devolución por evento cancelado"
+                      danger
+                      secondary
+                      disabled={action.busy}
+                      onPress={() => setCancel(true)}
+                    />
+                  ) : purchase.withdrawal?.eligible ? (
+                    <Button
+                      title="Solicitar arrepentimiento de toda la compra"
+                      danger
+                      secondary
+                      disabled={action.busy}
+                      onPress={() => setCancel(true)}
+                    />
+                  ) : (
+                    <>
+                      <Copy muted size="small">
+                        {purchase.withdrawal?.reason ?? "Fuera del plazo legal de arrepentimiento (10 días corridos y hasta 24 h antes del evento)."}
+                      </Copy>
+                      <Button
+                        title="Cancelar compra voluntariamente"
+                        danger
+                        secondary
+                        disabled={action.busy}
+                        onPress={() => setCancel(true)}
+                      />
+                    </>
+                  )}
+                </>
+              )}
+              <ConfirmModal
+                visible={cancel}
+                title={
+                  purchase.status === "PENDING"
+                    ? "Cancelar reserva pendiente"
+                    : purchase.concert_status === "CANCELLED"
+                      ? "Devolución por evento cancelado"
+                      : purchase.withdrawal?.eligible
+                        ? "Confirmar arrepentimiento de compra"
+                        : "Confirmar cancelación de compra"
+                }
+                subtitle={purchase.concert_name ?? undefined}
+                confirmLabel={
+                  purchase.withdrawal?.eligible && purchase.concert_status !== "CANCELLED"
+                    ? "Confirmar arrepentimiento"
+                    : "Sí, confirmar cancelación"
+                }
+                cancelLabel="Volver"
+                danger
+                busy={action.busy}
+                onConfirm={() => void cancelPurchase()}
+                onClose={() => setCancel(false)}
+              >
+                <Copy>
+                  {purchase.status === "PENDING"
+                    ? "Se liberarán las entradas reservadas temporalmente."
+                    : purchase.concert_status === "CANCELLED"
+                      ? "El evento fue cancelado por la organización/administración. Se anularán todas las entradas de la orden y el pago simulado quedará marcado como reembolsado."
+                      : purchase.withdrawal?.eligible
+                        ? `Estás ejerciendo el derecho de arrepentimiento (Ley 24.240 art. 34 / CCyC art. 1110 / Disp. 954/2025${purchase.withdrawal.effective_deadline_at ? ` · plazo vigente hasta ${dateLabel(purchase.withdrawal.effective_deadline_at)}` : ""}). Se anularán las entradas y sus códigos QR de esta compra y el pago simulado quedará registrado como reembolsado.`
+                        : "Esta compra ya se encuentra fuera de la ventana legal de arrepentimiento. Si confirmás la cancelación voluntaria, se anularán las entradas y sus códigos QR de la orden y el pago simulado quedará marcado como reembolsado."}
+                </Copy>
+                <Copy muted size="small">
+                  Nota: Venti opera con pagos simulados; no se realiza débito ni acreditación bancaria real.
+                </Copy>
+              </ConfirmModal>
               {purchase.status === "CONFIRMED" && (
-                <Copy muted>Si cancelás, el pago simulado se marca como reembolsado.</Copy>
+                <Copy muted>
+                  También podés gestionar el arrepentimiento entrada por entrada desde Mis entradas.
+                </Copy>
               )}
               <Copy muted>
                 Simulación académica: los datos de la tarjeta nunca se almacenan ni se envían a la base de datos.

@@ -218,7 +218,6 @@ export function OfferingScreen() {
     <Page
       eyebrow="VENTI · FICHA DE SERVICIO"
       title={offering?.name ?? "Servicio"}
-      actions={<Button title="Volver a servicios" secondary onPress={() => router.push("/services")} />}
     >
       <ResourceState {...resource} retry={() => void resource.reload()} />
       {offering && (

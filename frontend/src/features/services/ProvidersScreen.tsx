@@ -228,10 +228,9 @@ export function ProviderScreen() {
       title={provider?.name ?? "Empresa de servicios"}
       subtitle={provider ? [provider.is_verified ? "✓ Verificada por Venti" : "Sin verificar", member ? PUBLICATION[provider.status] : ""].filter(Boolean).join(" · ") : undefined}
       actions={
-        <>
-          {member && <Button title="Cotizaciones recibidas" secondary onPress={() => router.push("/services/quotes")} />}
-          <Button title="Volver a servicios" secondary onPress={() => router.push("/services")} />
-        </>
+        member ? (
+          <Button title="Cotizaciones recibidas" secondary onPress={() => router.push("/services/quotes")} />
+        ) : undefined
       }
     >
       <ResourceState {...resource} retry={() => void resource.reload()} />

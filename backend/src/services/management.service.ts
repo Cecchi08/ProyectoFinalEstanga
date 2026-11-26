@@ -168,7 +168,7 @@ export class ManagementService {
         });
     }
     async concertUpdate(id: string, input: ConcertPatch, user: Principal) {
-        return this.run(true, async (repo, notifications) => {
+        return this.run(true, async (repo, notifications, connection) => {
             const concert = await this.owned(repo, id, user); editable(concert);
             const before = (await repo.concertDetails([concert]))[0];
             dates(input.start_datetime ?? concert.start_datetime, input.end_datetime === undefined ? concert.end_datetime : input.end_datetime);
@@ -185,6 +185,22 @@ export class ManagementService {
             const relations = (values: Row[]) => values.map(value => String(value.id)).sort().join(',');
             const relevant = ['name', 'artist_name', 'description', 'venue_id', 'venue_name', 'address_line', 'city_id'].some(key => concert[key] !== updated[key]) ||
                 relations(before.genres) !== relations(detail.genres) || relations(before.artists) !== relations(detail.artists);
+            if (schedule) {
+                await audit(connection, {
+                    actor: user.id,
+                    action: 'CONCERT_RESCHEDULED',
+                    target: concert.organizer_id,
+                    entity: { type: 'CONCERT', id },
+                    details: {
+                        concert_id: id,
+                        name: updated.name,
+                        previous_start: concert.start_datetime.toISOString(),
+                        new_start: updated.start_datetime.toISOString(),
+                        previous_end: concert.end_datetime?.toISOString() ?? null,
+                        new_end: updated.end_datetime?.toISOString() ?? null,
+                    },
+                });
+            }
             if (concert.status === 'PUBLISHED' && (schedule || relevant)) {
                 const when = updated.start_datetime.toISOString().replace('T', ' ').slice(0, 16);
                 await notifications.concert(id, 'CONCERT_UPDATED', schedule ? 'Cambio de horario' : 'Información del concierto',

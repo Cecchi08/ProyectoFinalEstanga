@@ -17,6 +17,7 @@ import {
   ResourceState,
   SectionHeader,
   colors,
+  dateLabel,
   styles,
   useAction,
   useForm,
@@ -25,6 +26,7 @@ import {
 export default function AccountDetailsScreen() {
   const auth = useAuth();
   const saveAction = useAction();
+  const verifyAction = useAction();
   const form = useForm();
   const resource = useResource<Me>("/auth/me");
   const profile = resource.result?.data;
@@ -60,13 +62,6 @@ export default function AccountDetailsScreen() {
       eyebrow="VENTI · MI CUENTA"
       title="Datos personales"
       subtitle="Visualizá y actualizá tus datos personales de contacto."
-      actions={
-        <Button
-          title="Volver a configuración"
-          secondary
-          onPress={() => router.back()}
-        />
-      }
     >
       <ResourceState {...resource} retry={() => void resource.reload()} />
       {profile && (
@@ -79,7 +74,45 @@ export default function AccountDetailsScreen() {
             <View style={{ gap: 4, paddingVertical: 4 }}>
               <Copy muted size="small">CORREO ELECTRÓNICO (NO MODIFICABLE)</Copy>
               <Copy strong>{profile.user.email}</Copy>
+              {profile.user.created_at ? (
+                <Copy muted size="small">Alta de cuenta: {dateLabel(profile.user.created_at)}</Copy>
+              ) : null}
+              <Copy muted size="small">
+                Último inicio de sesión:{" "}
+                {profile.user.last_login_at
+                  ? dateLabel(profile.user.last_login_at)
+                  : "Sin registros previos"}
+              </Copy>
+              <Copy muted size="small">
+                Verificación:{" "}
+                {profile.user.email_verified_at
+                  ? `Email verificado el ${dateLabel(profile.user.email_verified_at)}`
+                  : "Pendiente de verificación"}
+              </Copy>
             </View>
+            {!profile.user.email_verified_at && profile.user.email ? (
+              <View style={{ gap: 8 }}>
+                <ActionFeedback action={verifyAction} />
+                <View style={{ alignSelf: "flex-start" }}>
+                  <Button
+                    title="Reenviar correo de verificación"
+                    secondary
+                    disabled={verifyAction.busy}
+                    onPress={() =>
+                      void verifyAction.run(async () => {
+                        const { data } = await api.request<{ message?: string }>(
+                          "/auth/resend-verification",
+                          { method: "POST", body: { email: profile.user.email } },
+                        );
+                        verifyAction.setMessage(
+                          data.message ?? "Correo de verificación reenviado.",
+                        );
+                      })
+                    }
+                  />
+                </View>
+              </View>
+            ) : null}
             <View
               style={{
                 padding: 10,

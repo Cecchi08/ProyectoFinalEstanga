@@ -3,7 +3,7 @@ import { unauthorized } from '../utils/app-error.util.js';
 import { AdminService } from '../services/admin.service.ts';
 import { idSchema } from '../validators/management.schemas.ts';
 import { auditQuerySchema, organizationQuerySchema, profileRequestApprovalSchema, profileRequestDecisionSchema, profileRequestQuerySchema,
-    profileRequestSchema, reactivateSchema, revokeSchema, roleCodeSchema, userQuerySchema } from '../validators/admin.schemas.ts';
+    profileRequestSchema, reactivateSchema, revokeSchema, roleCodeSchema, userQuerySchema, userTicketsQuerySchema } from '../validators/admin.schemas.ts';
 
 const principal = (req: Request) => { if (!req.user) throw unauthorized(); return req.user; };
 const id = (req: Request) => idSchema.parse(req.params.id);
@@ -14,6 +14,19 @@ export class AdminController {
     constructor(private readonly service: AdminService) {}
     users = async (req: Request, res: Response) => { const query = userQuerySchema.parse(req.query); page(res, await this.service.users(query), query); };
     user = async (req: Request, res: Response) => { res.json({ success: true, data: await this.service.user(id(req)) }); };
+    userTickets = async (req: Request, res: Response) => {
+        const query = userTicketsQuerySchema.parse(req.query && Object.keys(req.query).length ? req.query : req.body ?? {});
+        const result = await this.service.userTickets(id(req), query);
+        res.json({
+            success: true,
+            data: result.data,
+            summary: { upcoming_total: result.upcoming_total, history_total: result.history_total },
+            pagination: { page: query.page, limit: query.limit, total: result.total, total_pages: Math.ceil(result.total / query.limit) },
+        });
+    };
+    resendVerification = async (req: Request, res: Response) => {
+        res.json({ success: true, data: await this.service.resendVerification(id(req), principal(req)) });
+    };
     grant = async (req: Request, res: Response) => {
         const result = await this.service.grant(id(req), req.body.role, req.body.reason, principal(req), Boolean(req.body.replace));
         res.status(result.changed ? 201 : 200).json({ success: true, data: result });

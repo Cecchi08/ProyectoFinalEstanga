@@ -3,8 +3,10 @@ import { AdminRepository } from '../repositories/admin.repository.ts';
 import { MysqlAuthRepository } from '../repositories/mysql.repository.js';
 import { SELF_SERVICE_ROLES } from '../types/auth.types.js';
 import { REQUESTABLE_ROLES } from '../types/auth.types.js';
+import { hashToken, randomToken } from '../utils/token.util.js';
+import { isConcertPast } from '../utils/withdrawal.util.ts';
 import type { Database, Principal } from '../types/management.types.ts';
-import type { AuditQuery, OrganizationQuery, ProfileRequestQuery, UserQuery } from '../validators/admin.schemas.ts';
+import type { AuditQuery, OrganizationQuery, ProfileRequestQuery, UserQuery, UserTicketsQuery } from '../validators/admin.schemas.ts';
 
 const fail = (status: number, code: string, message: string): never => { throw new AppError(status, code, message, undefined); };
 const SELF_SERVICE = new Set(SELF_SERVICE_ROLES);
@@ -13,13 +15,84 @@ const required = <T>(value: T | undefined, message: string): T => value ?? fail(
 
 // Servicio de administración de usuarios, auditoría, perfiles y notificaciones por correo de estado de cuenta.
 export class AdminService {
-    constructor(private readonly db: Database, private readonly mailer?: { enqueue(msg: any): void }) {}
+    constructor(
+        private readonly db: Database,
+        private readonly mailer?: { enqueue(msg: any): void },
+        private readonly emailVerificationHours = 24,
+    ) {}
     private run<T>(write: boolean, work: (repo: AdminRepository) => Promise<T>): Promise<T> {
         const execute = (repo: { connection: ConstructorParameters<typeof AdminRepository>[0] }) => work(new AdminRepository(repo.connection));
         return write ? this.db.transaction(execute) : this.db.read(execute);
     }
     users(query: UserQuery) { return this.run(false, repo => repo.users(query)); }
     user(id: string) { return this.run(false, async repo => await repo.user(id) ?? fail(404, 'NOT_FOUND', 'Usuario inexistente.')); }
+    userTickets(userId: string, query: UserTicketsQuery) {
+        return this.run(false, async repo => {
+            await repo.user(userId) ?? fail(404, 'NOT_FOUND', 'Usuario inexistente.');
+            const result = await repo.userTickets(userId, query);
+            const now = new Date();
+            const safeData = result.data.map(row => {
+                const { cancellation_details, cancellation_at, qr_token: _ignoredQr, ...safe } = row as Record<string, unknown>;
+                let details: Record<string, unknown> | null = null;
+                if (cancellation_details && typeof cancellation_details === 'object') {
+                    details = cancellation_details as Record<string, unknown>;
+                } else if (typeof cancellation_details === 'string') {
+                    try {
+                        details = JSON.parse(cancellation_details) as Record<string, unknown>;
+                    } catch {
+                        details = null;
+                    }
+                }
+                const past = isConcertPast({
+                    status: safe.concert_status as string | null | undefined,
+                    start_datetime: safe.start_datetime as Date | string | null | undefined,
+                    end_datetime: safe.end_datetime as Date | string | null | undefined,
+                }, now);
+                return {
+                    ...safe,
+                    order_item_quantity: Number(safe.order_item_quantity ?? 1),
+                    is_past: past,
+                    cancellation_info: safe.status === 'CANCELLED' || safe.concert_status === 'CANCELLED' || details
+                        ? {
+                            mode: String(details?.mode ?? (safe.concert_status === 'CANCELLED' ? 'EVENT_CANCELLED' : 'CANCELLED')),
+                            requested_at: details?.requested_at ?? cancellation_at ?? null,
+                            refund_status: String(details?.refund_mode ?? (safe.refund_status === 'REFUNDED' ? 'SIMULATED_REFUNDED' : 'NONE')),
+                          }
+                        : null,
+                };
+            });
+            return { ...result, data: safeData };
+        });
+    }
+    async resendVerification(userId: string, actor: Principal) {
+        const result = await this.run(true, async repo => {
+            const target = await repo.lockUser(userId) ?? fail(404, 'NOT_FOUND', 'Usuario inexistente.');
+            if (target.is_guest || !target.email) fail(422, 'USER_NOT_ELIGIBLE', 'La cuenta no tiene email registrado.');
+            if (target.status !== 'ACTIVE') fail(409, 'INVALID_STATE', 'La cuenta no está activa.');
+            if (target.email_verified_at) fail(409, 'ALREADY_VERIFIED', 'El email de esta cuenta ya fue verificado.');
+            const authRepo = new MysqlAuthRepository(repo.connection);
+            const token = randomToken();
+            const ttlMs = this.emailVerificationHours * 3600000;
+            await authRepo.invalidateUserTokens('verification', userId);
+            await authRepo.insertToken('verification', userId, hashToken(token), new Date(Date.now() + ttlMs));
+            await repo.audit({
+                actor: actor.id,
+                action: 'VERIFICATION_RESENT',
+                target: userId,
+                entity: { type: 'USER', id: userId },
+                details: { target_email: target.email },
+            });
+            return { to: target.email, kind: 'verification' as const, token };
+        });
+        if (this.mailer) {
+            try {
+                this.mailer.enqueue(result);
+            } catch (err) {
+                console.error('[ADMIN_RESEND_VERIFICATION_EMAIL_ERROR]:', err);
+            }
+        }
+        return { message: 'Se reenvió el correo de verificación a la casilla de la cuenta.' };
+    }
     auditLog(query: AuditQuery) { return this.run(false, repo => repo.auditLog(query)); }
     organizations(query: OrganizationQuery) { return this.run(false, repo => repo.organizations(query)); }
     // Suspensión de usuario con registro de auditoría y notificación por correo electrónico.

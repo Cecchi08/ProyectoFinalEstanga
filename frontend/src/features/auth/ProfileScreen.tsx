@@ -5,6 +5,7 @@ import { usePreferences } from "../../contexts/PreferencesContext";
 import NotificationPreference from "../notifications/NotificationPreference";
 import { useAuth } from "../../contexts/AuthContext";
 import { useResource } from "../../hooks/useResource";
+import { api } from "../../services/api";
 import { ROLE_GUIDES, ROLE_LABELS, type Me } from "../../types/api";
 import {
   ActionFeedback,
@@ -16,6 +17,7 @@ import {
   ResourceState,
   SectionHeader,
   colors,
+  dateLabel,
   radius,
   styles,
   switchColors,
@@ -28,6 +30,7 @@ export default function ProfileScreen() {
   const auth = useAuth();
   const preferences = usePreferences();
   const logoutAction = useAction();
+  const verifyAction = useAction();
   const resource = useResource<Me>("/auth/me");
   const profile = resource.result?.data;
   const bento = useBento();
@@ -76,7 +79,45 @@ export default function ProfileScreen() {
                 ) : (
                   <Copy muted size="small">Sin teléfono de contacto configurado</Copy>
                 )}
+                {profile.user.created_at ? (
+                  <Copy muted size="small">Cuenta creada: {dateLabel(profile.user.created_at)}</Copy>
+                ) : null}
+                <Copy muted size="small">
+                  Último inicio de sesión:{" "}
+                  {profile.user.last_login_at
+                    ? dateLabel(profile.user.last_login_at)
+                    : "Sin registros previos"}
+                </Copy>
+                <Copy muted size="small">
+                  Email:{" "}
+                  {profile.user.email_verified_at
+                    ? `Verificado el ${dateLabel(profile.user.email_verified_at)}`
+                    : "Pendiente de verificación"}
+                </Copy>
               </View>
+              {!profile.user.email_verified_at && profile.user.email ? (
+                <View style={{ gap: 8 }}>
+                  <ActionFeedback action={verifyAction} />
+                  <View style={{ alignSelf: "flex-start" }}>
+                    <Button
+                      title="Reenviar correo de verificación"
+                      secondary
+                      disabled={verifyAction.busy}
+                      onPress={() =>
+                        void verifyAction.run(async () => {
+                          const { data } = await api.request<{ message?: string }>(
+                            "/auth/resend-verification",
+                            { method: "POST", body: { email: profile.user.email } },
+                          );
+                          verifyAction.setMessage(
+                            data.message ?? "Correo de verificación reenviado.",
+                          );
+                        })
+                      }
+                    />
+                  </View>
+                </View>
+              ) : null}
 
               <View
                 style={{
@@ -126,6 +167,11 @@ export default function ProfileScreen() {
                   title="Mis perfiles"
                   secondary
                   onPress={() => router.push("/profiles")}
+                />
+                <Button
+                  title="Botón de arrepentimiento y entradas"
+                  secondary
+                  onPress={() => router.push("/tickets")}
                 />
               </View>
 

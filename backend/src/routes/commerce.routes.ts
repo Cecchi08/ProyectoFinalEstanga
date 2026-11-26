@@ -6,7 +6,7 @@ import { PERMISSIONS as P } from '../utils/access.util.js';
 import { CommerceController } from '../controllers/commerce.controller.ts';
 import { CommerceService } from '../services/commerce.service.ts';
 import { emptySchema } from '../validators/management.schemas.ts';
-import { createPromotionSchema, promotionValidationSchema, purchasePaymentSchema, purchaseSchema, updatePromotionSchema, validationSchema } from '../validators/commerce.schemas.ts';
+import { createPromotionSchema, promotionValidationSchema, purchasePaymentSchema, purchaseSchema, updatePromotionSchema, validationSchema, withdrawSchema } from '../validators/commerce.schemas.ts';
 import type { Database } from '../types/management.types.ts';
 
 export function commerceRoutes(database: Database, authenticate: RequestHandler): Router {
@@ -61,6 +61,7 @@ export function commerceRoutes(database: Database, authenticate: RequestHandler)
 
     // Autorizado por concierto en el servicio: asignación en concert_staff para ese concierto o tickets.validate_all (ADMIN).
     router.post('/tickets/validate', validateRequest(validationSchema), controller.validate);
+    router.post('/tickets/:id/withdraw', validateRequest(withdrawSchema), controller.withdrawTicket);
     router.get('/tickets/:id', controller.ticket);
     router.post('/tickets/:id', controller.ticket);
     return router;

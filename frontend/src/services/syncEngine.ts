@@ -117,6 +117,9 @@ export function domainsForPath(path: string | null): SyncDomain[] {
   if (base.startsWith("/services/")) return ["services", "services_ops", "cities"];
 
   if (base === "/admin/promotions" || base.startsWith("/admin/promotions/")) return ["admin_promotions", "concerts"];
+  if (base.startsWith("/admin/users/") && base.endsWith("/tickets")) {
+    return ["admin_users", "tickets", "concerts", "purchases"];
+  }
   if (
     base === "/admin/users" ||
     base.startsWith("/admin/users/") ||
@@ -136,12 +139,13 @@ export function domainsForPath(path: string | null): SyncDomain[] {
 
 // Detecta endpoints de escritura para no confundir lecturas POST con mutaciones.
 const WRITE_SUFFIX_RE =
-  /\/(create|update|delete|publish|archive|cancel|confirm|accept|reject|approve|verify|unverify|suspend|reactivate|read|read-all|roles|add|validate|payments|activate|respond)$/;
+  /\/(create|update|delete|publish|archive|cancel|confirm|accept|reject|approve|verify|unverify|suspend|reactivate|read|read-all|roles|add|validate|payments|activate|respond|withdraw|resend-verification)$/;
 const WRITE_EXACT = new Set([
   "/purchases",
   "/me/profile-requests",
   "/preferences/update",
   "/auth/me/update",
+  "/auth/resend-verification",
   "/notifications/read-all",
   "/proposals/create",
   "/concerts/create",
@@ -151,6 +155,7 @@ const WRITE_EXACT = new Set([
 export function isMutationRequest(path: string, body: unknown): boolean {
   const base = path.split("?")[0];
   if (base === "/promotions/validate") return false;
+  if (base.startsWith("/admin/users/") && base.endsWith("/tickets")) return false;
   if (WRITE_EXACT.has(base) || WRITE_SUFFIX_RE.test(base)) return true;
   if (base === "/me/profiles" && body !== undefined) return true;
   if (base === "/admin/promotions" && isObj(body) && typeof body.code === "string") return true;
@@ -172,12 +177,15 @@ export function domainsForMutation(path: string): SyncDomain[] {
   }
 
   if (base.startsWith("/admin/promotions")) return ["admin_promotions", "promotions_sig", "concerts"];
-  if (base.startsWith("/purchases")) return ["purchases", "concerts", "tickets", "statistics", "notifications", "admin_promotions", "promotions_sig"];
-  if (base === "/tickets/validate") return ["tickets", "staff", "statistics"];
+  if (base.startsWith("/purchases")) return ["purchases", "concerts", "tickets", "statistics", "notifications", "admin_promotions", "promotions_sig", "admin_users"];
+  if (base === "/tickets/validate") return ["tickets", "staff", "statistics", "admin_users"];
+  if (base.startsWith("/tickets/") && base.endsWith("/withdraw")) {
+    return ["tickets", "purchases", "concerts", "statistics", "notifications", "admin_promotions", "promotions_sig", "admin_users"];
+  }
 
   if (base.startsWith("/notifications/")) return ["notifications"];
   if (base === "/preferences/update") return ["preferences"];
-  if (base === "/auth/me/update" || base.startsWith("/me/profiles")) return ["me"];
+  if (base === "/auth/me/update" || base.startsWith("/me/profiles") || base === "/auth/resend-verification") return ["me", "admin_users"];
   if (base === "/me/profile-requests") return ["me", "admin_users"];
 
   if (base.startsWith("/admin/profile-requests/") || base.startsWith("/admin/users/")) {
@@ -405,7 +413,8 @@ export function handleApiMutation(path: string, body: unknown, responseData: unk
     for (const l of unreadSubscribers) l({ mode: "set", value: 0 });
   } else if (
     /^\/purchases\/\d+\/(confirm|cancel)$/.test(base) ||
-    /^\/concerts\/\d+\/cancel$/.test(base) ||
+    /^\/tickets\/\d+\/withdraw$/.test(base) ||
+    /^\/concerts\/\d+\/(cancel|update)$/.test(base) ||
     base === "/proposals/create" ||
     /^\/proposals\/\d+\/(accept|reject|cancel)$/.test(base) ||
     /^\/services\/quotes\/\d+\/(respond|reject|cancel|accept)$/.test(base) ||
@@ -424,7 +433,7 @@ export function handleApiMutation(path: string, body: unknown, responseData: unk
   }
 
   // Parche inmediato de detalle exacto si la respuesta devuelve el objeto entidad actualizado.
-  const detailMatch = /^(\/(?:concerts|artists|proposals|purchases|admin\/users|marketplace\/quotes|marketplace\/reservations|marketplace\/venues|services\/providers|services\/offerings|services\/quotes)\/\d+)(?:\/[a-z-]+)?$/.exec(base);
+  const detailMatch = /^(\/(?:concerts|artists|proposals|purchases|tickets|admin\/users|marketplace\/quotes|marketplace\/reservations|marketplace\/venues|services\/providers|services\/offerings|services\/quotes)\/\d+)(?:\/[a-z-]+)?$/.exec(base);
   if (detailMatch && isObj(responseData)) {
     const detailPath = detailMatch[1];
     const detailKey = cacheKey(detailPath);

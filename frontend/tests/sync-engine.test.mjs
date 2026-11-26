@@ -118,3 +118,21 @@ test('handleApiMutation propaga actualizaciones inmediatas y eventos de unread',
   }
 });
 
+test('syncEngine cubre arrepentimiento, entradas admin de solo lectura y reenvío de verificación', () => {
+  assert.equal(isMutationRequest('/tickets/44/withdraw', {}), true);
+  assert.equal(isMutationRequest('/admin/users/7/resend-verification', {}), true);
+  assert.equal(isMutationRequest('/auth/resend-verification', { email: 'a@b.com' }), true);
+  assert.equal(isMutationRequest('/admin/users/7/tickets?section=all', undefined), false);
+
+  const withdrawDomains = domainsForMutation('/tickets/44/withdraw');
+  assert.ok(withdrawDomains.includes('tickets'));
+  assert.ok(withdrawDomains.includes('purchases'));
+  assert.ok(withdrawDomains.includes('admin_users'));
+  assert.ok(withdrawDomains.includes('notifications'));
+
+  const adminTicketsDomains = domainsForPath('/admin/users/7/tickets?page=1&section=upcoming');
+  assert.ok(adminTicketsDomains.includes('admin_users'));
+  assert.ok(adminTicketsDomains.includes('tickets'));
+  assert.ok(adminTicketsDomains.includes('concerts'));
+});
+

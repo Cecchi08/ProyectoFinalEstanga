@@ -167,7 +167,6 @@ export function QuoteScreen() {
     <Page
       eyebrow="VENTI · DETALLE DE PRESUPUESTO"
       title={quote ? `Presupuesto ${quote.public_code}` : "Presupuesto"}
-      actions={<Button title="Volver a presupuestos" secondary onPress={() => router.push("/marketplace/quotes")} />}
     >
       <FormScope form={validation}>
         <ResourceState {...resource} retry={() => void resource.reload()} />

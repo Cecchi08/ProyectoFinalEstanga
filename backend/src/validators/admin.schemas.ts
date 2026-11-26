@@ -15,7 +15,7 @@ export const revokeSchema = z.strictObject({ reason: z.string().trim().max(255).
 export const selfProfileSchema = z.strictObject({ role: roleCodeSchema });
 // Filtros del log de auditoría administrativa.
 export const auditQuerySchema = z.strictObject({ ...paginationShape, target_user_id: idSchema.optional(), actor_user_id: idSchema.optional(),
-    action: z.string().regex(/^[A-Z_]{1,40}$/).optional(), entity_type: z.enum(['USER', 'ORDER', 'SERVICE_PROVIDER', 'ESTABLISHMENT', 'CONCERT', 'RESERVATION', 'PROFILE_REQUEST']).optional(), entity_id: idSchema.optional() });
+    action: z.string().regex(/^[A-Z_]{1,40}$/).optional(), entity_type: z.enum(['USER', 'ORDER', 'TICKET', 'SERVICE_PROVIDER', 'ESTABLISHMENT', 'CONCERT', 'RESERVATION', 'PROFILE_REQUEST', 'PROMOTION']).optional(), entity_id: idSchema.optional() });
 // Perfiles que solicita una cuenta y decide un ADMIN; se acepta cualquier código asignable para devolver mensajes claros de negocio.
 export const profileRequestSchema = z.strictObject({ role: roleCodeSchema, reason: z.string().trim().max(255).nullable().optional() });
 export const profileRequestDecisionSchema = z.strictObject({ reason: z.string().trim().min(3).max(255) });
@@ -26,7 +26,13 @@ export const suspendSchema = z.strictObject({ reason: z.string().trim().min(3).m
 export const reactivateSchema = z.strictObject({ reason: z.string().trim().max(255).nullable().optional() }).default({});
 export const organizationQuerySchema = z.strictObject({ ...paginationShape, q: nameSchema(150).optional(), status: z.enum(['ACTIVE', 'SUSPENDED']).optional(),
     kind: z.enum(['VENUE', 'SERVICES']).optional() });
+export const userTicketsQuerySchema = z.strictObject({
+    ...paginationShape,
+    q: nameSchema(150).optional(),
+    section: z.enum(['all', 'upcoming', 'history']).default('all'),
+});
 export type UserQuery = z.output<typeof userQuerySchema>;
+export type UserTicketsQuery = z.output<typeof userTicketsQuerySchema>;
 export type AuditQuery = z.output<typeof auditQuerySchema>;
 export type ProfileRequestQuery = z.output<typeof profileRequestQuerySchema>;
 export type OrganizationQuery = z.output<typeof organizationQuerySchema>;

@@ -79,13 +79,6 @@ export default function ProfilesScreen() {
     <Page
       title="Mis perfiles"
       subtitle="Activá perfiles de autogestión al instante o solicitá perfiles profesionales sujetos a aprobación administrativa."
-      actions={
-        <Button
-          title="Volver a mi cuenta"
-          secondary
-          onPress={() => router.push("/profile")}
-        />
-      }
     >
       <ResourceState {...resource} retry={() => void resource.reload()} />
       <ActionFeedback action={action} />

@@ -1,10 +1,9 @@
 import { useState } from "react";
 import { View } from "react-native";
-import { router, useLocalSearchParams } from "expo-router";
-import { useAuth } from "../../contexts/AuthContext";
+import { useLocalSearchParams } from "expo-router";
 import { useResource } from "../../hooks/useResource";
 import { api } from "../../services/api";
-import { primaryRole, type ArtistProposal } from "../../types/api";
+import type { ArtistProposal } from "../../types/api";
 import {
   ActionFeedback,
   BentoGrid,
@@ -54,20 +53,12 @@ function Row({ label, value }: { label: string; value?: string | number | null }
 // a member of the venue's organization or an admin (403 otherwise, 404 when it no longer exists).
 export default function ProposalScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
-  const auth = useAuth();
   const { mobile } = useBento();
   const resource = useResource<ArtistProposal>(`/proposals/${id}`);
   const proposal = resource.result?.data;
   const action = useAction();
   const [reason, setReason] = useState("");
   const [confirmCancel, setConfirmCancel] = useState(false);
-
-  const role = primaryRole(auth.roles);
-  const back =
-    role === "VENUE" ? { path: "/marketplace/manage", label: "Volver a mi espacio" }
-      : role === "ORGANIZADOR" ? { path: "/organizer", label: "Volver a mis conciertos" }
-        : role === "ARTISTA" ? { path: "/artists", label: "Volver al panel de artista" }
-          : { path: "/notifications", label: "Volver a notificaciones" };
 
   const decide = (operation: "accept" | "reject" | "cancel") =>
     action.run(async () => {
@@ -98,7 +89,6 @@ export default function ProposalScreen() {
       eyebrow="VENTI · DETALLE DE PROPUESTA"
       title={proposal ? proposal.event_title : "Propuesta"}
       subtitle={proposal ? `${flowLabel(proposal.flow_type)} · ${statusLabel(proposal.status)}` : undefined}
-      actions={<Button title={back.label} secondary onPress={() => router.push(back.path)} />}
     >
       <ResourceState {...resource} retry={() => void resource.reload()} />
       <ActionFeedback action={action} />

@@ -119,7 +119,6 @@ export function ServiceQuoteScreen() {
     <Page
       eyebrow="VENTI · DETALLE DE COTIZACIÓN"
       title={quote ? `Cotización ${quote.public_code}` : "Cotización"}
-      actions={<Button title="Volver a cotizaciones" secondary onPress={() => router.push("/services/quotes")} />}
     >
       <FormScope form={validation}>
         <ResourceState {...resource} retry={() => void resource.reload()} />

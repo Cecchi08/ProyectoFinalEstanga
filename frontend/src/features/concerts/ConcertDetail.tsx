@@ -16,6 +16,7 @@ import { subscribeDomains } from "../../services/syncEngine";
 import { useResource } from "../../hooks/useResource";
 import { useNotifications } from "../../contexts/NotificationsContext";
 import type { Concert, PromotionValidationResult, Purchase } from "../../types/api";
+import { WithdrawalPolicyBanner } from "../tickets/WithdrawalNotice";
 import {
   ActionFeedback,
   BentoGrid,
@@ -560,6 +561,7 @@ export default function ConcertDetail() {
                         <Copy muted>Procesando pago y generando tus entradas...</Copy>
                       </View>
                     )}
+                    <WithdrawalPolicyBanner compact />
                     <View style={styles.row}>
                       <Button
                         title={action.busy ? "Procesando pago..." : "Pagar"}

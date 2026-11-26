@@ -1,6 +1,6 @@
 import type { PoolConnection, ResultSetHeader, RowDataPacket } from 'mysql2/promise';
 import type { Row, Value } from '../types/management.types.ts';
-import type { AuditQuery, OrganizationQuery, UserQuery } from '../validators/admin.schemas.ts';
+import type { AuditQuery, OrganizationQuery, UserQuery, UserTicketsQuery } from '../validators/admin.schemas.ts';
 import { audit, type AuditEntry } from './audit.repository.ts';
 
 const normalize = <T extends Row>(row: T): T => Object.fromEntries(Object.entries(row).map(([key, value]) =>
@@ -39,9 +39,9 @@ export class AdminRepository {
     async lockRole(code: string): Promise<{ id: string; code: string } | undefined> {
         return (await this.rows<{ id: string; code: string }>('SELECT id, code FROM roles WHERE code = ? FOR UPDATE', [code]))[0];
     }
-    async lockUser(id: string): Promise<{ id: string; email: string | null; status: string; is_guest: number } | undefined> {
-        return (await this.rows<{ id: string; email: string | null; status: string; is_guest: number }>(
-            'SELECT id, email, status, is_guest FROM users WHERE id = ? FOR UPDATE', [id]))[0];
+    async lockUser(id: string): Promise<{ id: string; email: string | null; status: string; is_guest: number; email_verified_at: Date | null } | undefined> {
+        return (await this.rows<{ id: string; email: string | null; status: string; is_guest: number; email_verified_at: Date | null }>(
+            'SELECT id, email, status, is_guest, email_verified_at FROM users WHERE id = ? FOR UPDATE', [id]))[0];
     }
     grant(userId: string, roleId: string) { return this.execute('INSERT IGNORE INTO user_roles (user_id, role_id) VALUES (?, ?)', [userId, roleId]); }
     // Legacy `replace` mode. Returns the profiles it removed so each removal is audited like an individual revocation.
@@ -152,5 +152,85 @@ export class AdminRepository {
         const data = await this.rows(`SELECT a.id, a.action, a.actor_user_id, a.target_user_id, r.code AS role, a.entity_type, a.entity_id, a.details, a.created_at
             FROM admin_audit_log a LEFT JOIN roles r ON r.id = a.role_id${clause} ORDER BY a.id DESC LIMIT ? OFFSET ?`, [...values, ...page(query)]);
         return { data, total };
+    }
+    // Vista administrativa de solo lectura de entradas de un usuario.
+    // SEGURIDAD: Nunca selecciona ni expone t.qr_token ni credenciales de validación.
+    async userTickets(userId: string, query: UserTicketsQuery) {
+        const upcomingSql = `(c.status <> 'FINISHED' AND COALESCE(c.ends_at, c.starts_at) >= UTC_TIMESTAMP())`;
+        const baseJoins = `FROM tickets t
+            JOIN order_items oi ON oi.id = t.order_item_id
+            JOIN orders o ON o.id = oi.order_id
+            JOIN ticket_types tt ON tt.id = t.ticket_type_id
+            JOIN concerts c ON c.id = t.concert_id
+            LEFT JOIN cities ci ON ci.id = c.city_id`;
+        const where: string[] = ['o.user_id = ?'];
+        const values: Value[] = [userId];
+        if (query.q) {
+            where.push(`(c.title LIKE ? OR o.public_code LIKE ? OR tt.name LIKE ? OR COALESCE(c.venue_name, '') LIKE ?)`);
+            const term = `%${query.q}%`;
+            values.push(term, term, term, term);
+        }
+        const countWhere = where.join(' AND ');
+        const [summaryRow] = await this.rows(
+            `SELECT
+                COALESCE(SUM(${upcomingSql}), 0) AS upcoming_total,
+                COALESCE(SUM(NOT ${upcomingSql}), 0) AS history_total
+             ${baseJoins}
+             WHERE ${countWhere}`,
+            values,
+        );
+        if (query.section === 'upcoming') where.push(upcomingSql);
+        if (query.section === 'history') where.push(`NOT ${upcomingSql}`);
+        const clause = where.join(' AND ');
+        const total = Number((await this.rows(`SELECT COUNT(*) AS total ${baseJoins} WHERE ${clause}`, values))[0].total);
+        const orderBy = query.section === 'upcoming'
+            ? 'c.starts_at ASC, t.id ASC'
+            : query.section === 'history'
+              ? 'c.starts_at DESC, t.id DESC'
+              : `${upcomingSql} DESC, CASE WHEN ${upcomingSql} THEN c.starts_at END ASC, c.starts_at DESC, t.id DESC`;
+        const rows = await this.rows(
+            `SELECT
+                t.id,
+                CONCAT('VNT-TKT-', LPAD(t.id, 6, '0')) AS ticket_reference,
+                t.status,
+                t.used_at,
+                t.created_at,
+                c.id AS concert_id,
+                c.title AS concert_name,
+                c.image_url AS concert_image_url,
+                c.status AS concert_status,
+                c.starts_at AS start_datetime,
+                c.ends_at AS end_datetime,
+                c.venue_name,
+                c.address_line AS venue_address,
+                ci.name AS city_name,
+                tt.name AS ticket_type_name,
+                oi.quantity AS order_item_quantity,
+                o.id AS purchase_id,
+                o.public_code AS purchase_public_code,
+                o.status AS purchase_status,
+                COALESCE(o.confirmed_at, o.created_at) AS purchased_at,
+                o.refund_status,
+                o.refunded_at,
+                (SELECT al.details FROM admin_audit_log al
+                 WHERE ((al.entity_type = 'TICKET' AND al.entity_id = t.id AND al.action = 'TICKET_WITHDRAWN')
+                     OR (al.entity_type = 'ORDER' AND al.entity_id = o.id AND al.action = 'ORDER_REFUNDED'))
+                 ORDER BY al.id DESC LIMIT 1) AS cancellation_details,
+                (SELECT al.created_at FROM admin_audit_log al
+                 WHERE ((al.entity_type = 'TICKET' AND al.entity_id = t.id AND al.action = 'TICKET_WITHDRAWN')
+                     OR (al.entity_type = 'ORDER' AND al.entity_id = o.id AND al.action = 'ORDER_REFUNDED'))
+                 ORDER BY al.id DESC LIMIT 1) AS cancellation_at
+             ${baseJoins}
+             WHERE ${clause}
+             ORDER BY ${orderBy}
+             LIMIT ? OFFSET ?`,
+            [...values, ...page(query)],
+        );
+        return {
+            data: rows,
+            total,
+            upcoming_total: Number(summaryRow?.upcoming_total ?? 0),
+            history_total: Number(summaryRow?.history_total ?? 0),
+        };
     }
 }

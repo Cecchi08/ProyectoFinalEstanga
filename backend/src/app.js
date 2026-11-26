@@ -82,7 +82,7 @@ export function createApp({ env, database, mailer, oauthClient }) {
         notificationsRoutes(database, gate),
         statisticsRoutes(database, gate),
         marketplaceRoutes(database, gate),
-        adminRoutes(database, gate, mailer),
+        adminRoutes(database, gate, mailer, env.EMAIL_VERIFICATION_EXPIRES_HOURS),
         artistsRoutes(database, gate),
         servicesRoutes(database, gate),
         syncRoutes(database, gate),

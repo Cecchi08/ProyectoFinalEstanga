@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { View } from "react-native";
+import { Image, View } from "react-native";
 import { router, useLocalSearchParams } from "expo-router";
 import { useAuth } from "../../contexts/AuthContext";
 import { useResource } from "../../hooks/useResource";
@@ -11,6 +11,7 @@ import {
   ROLES,
   type AdminProfileRequest,
   type AdminUser,
+  type AdminUserTicket,
   type AuditAction,
   type AuditEntity,
   type AuditEntry,
@@ -29,6 +30,8 @@ import {
   ResourceState,
   colors,
   dateLabel,
+  radius,
+  statusLabel,
   styles,
   useAction,
   useBento,
@@ -128,7 +131,6 @@ export default function UsersScreen() {
     >
       <View style={styles.row}>
         <Button title="Ver auditoría" secondary onPress={() => router.push("/admin/audit")} />
-        <Button title="Volver a administración" secondary onPress={() => router.push("/admin")} />
       </View>
       <ProfileRequestsPanel />
       <Card variant="subtle">
@@ -220,8 +222,30 @@ export function UserScreen() {
   const [confirm, setConfirm] = useState<Role | null>(null);
   const [statusReason, setStatusReason] = useState("");
   const [confirmStatus, setConfirmStatus] = useState(false);
+  const [ticketPage, setTicketPage] = useState(1);
+  const [ticketSearch, setTicketSearch] = useState("");
+  const [ticketSection, setTicketSection] = useState<"all" | "upcoming" | "history">("all");
+  const ticketsResource = useResource<AdminUserTicket[]>(
+    id
+      ? `/admin/users/${id}/tickets${query({
+          page: ticketPage,
+          limit: 10,
+          q: ticketSearch.trim() || undefined,
+          section: ticketSection,
+        })}`
+      : null,
+  );
   const bento = useBento();
   const cols = bento.isDesktop ? 2 : 1;
+
+  const resendVerification = () =>
+    action.run(async () => {
+      const { data } = await api.request<{ message?: string }>(
+        `/admin/users/${id}/resend-verification`,
+        { method: "POST", body: {} },
+      );
+      action.setMessage(data.message ?? "Correo de verificación reenviado.");
+    });
 
   // POST /admin/users/:id/suspend (motivo obligatorio) y /reactivate. Suspender cierra las sesiones de la cuenta.
   const changeStatus = (suspend: boolean) =>
@@ -279,19 +303,35 @@ export function UserScreen() {
                 </View>
               </View>
               <Copy muted size="small">
-                Estado {STATUS_LABELS[user.status] ?? user.status}
-                {user.is_guest ? " · cuenta de invitado" : ""} ·{" "}
-                {user.email_verified_at
-                  ? `email verificado ${dateLabel(user.email_verified_at)}`
-                  : "email sin verificar"}
+                Estado: {STATUS_LABELS[user.status] ?? user.status}
+                {user.is_guest ? " · cuenta de invitado" : ""}
               </Copy>
               <Copy muted size="small">
-                Alta {dateLabel(user.created_at)}
+                Fecha de creación (alta): {dateLabel(user.created_at)}
+              </Copy>
+              <Copy muted size="small">
+                Último inicio de sesión:{" "}
                 {user.last_login_at
-                  ? ` · último ingreso ${dateLabel(user.last_login_at)}`
-                  : " · nunca ingresó"}
+                  ? dateLabel(user.last_login_at)
+                  : "Sin registros (nunca inició sesión)"}
+              </Copy>
+              <Copy muted size="small">
+                Verificación de email:{" "}
+                {user.email_verified_at
+                  ? `Verificado el ${dateLabel(user.email_verified_at)}`
+                  : "Pendiente de verificación"}
               </Copy>
               <Copy muted size="small">Perfiles activos: {profiles(user.roles)}</Copy>
+              {!user.email_verified_at && !user.is_guest && user.email && user.status === "ACTIVE" ? (
+                <View style={{ paddingTop: 4, alignSelf: "flex-start" }}>
+                  <Button
+                    title="Reenviar verificación de email"
+                    secondary
+                    disabled={action.busy}
+                    onPress={() => void resendVerification()}
+                  />
+                </View>
+              ) : null}
             </Card>
 
             {["ACTIVE", "BLOCKED"].includes(user.status) && (
@@ -433,7 +473,127 @@ export function UserScreen() {
           </View>
         </BentoGrid>
       )}
-      <Button title="Volver al listado" secondary onPress={() => router.push("/admin/users")} />
+      {user && (
+        <Card>
+          <View style={styles.between}>
+            <View style={{ gap: 2, flex: 1, minWidth: 0 }}>
+              <Copy size="subheading" weight="700">Entradas de la cuenta</Copy>
+              <Copy muted size="small">
+                Vista administrativa de solo lectura para soporte y trazabilidad. Por seguridad no muestra códigos QR ni secretos de validación.
+              </Copy>
+            </View>
+            <View style={styles.badgeMuted}>
+              <Copy size="label" muted>
+                SOLO LECTURA
+              </Copy>
+            </View>
+          </View>
+          <Field
+            label="Buscar por evento, código de compra, tipo de entrada o espacio"
+            value={ticketSearch}
+            onChangeText={(value) => {
+              setTicketSearch(value);
+              setTicketPage(1);
+            }}
+          />
+          <View style={styles.row}>
+            {(
+              [
+                { key: "all", label: "Todas" },
+                {
+                  key: "upcoming",
+                  label: `Próximas${ticketsResource.result?.summary?.upcoming_total != null ? ` (${ticketsResource.result.summary.upcoming_total})` : ""}`,
+                },
+                {
+                  key: "history",
+                  label: `Historial${ticketsResource.result?.summary?.history_total != null ? ` (${ticketsResource.result.summary.history_total})` : ""}`,
+                },
+              ] as const
+            ).map((tab) => (
+              <Button
+                key={tab.key}
+                title={tab.label}
+                secondary={ticketSection !== tab.key}
+                onPress={() => {
+                  setTicketSection(tab.key);
+                  setTicketPage(1);
+                }}
+              />
+            ))}
+          </View>
+          <ResourceState
+            {...ticketsResource}
+            empty={!ticketsResource.loading && ticketsResource.result?.data.length === 0}
+            retry={() => void ticketsResource.reload()}
+          />
+          {!ticketsResource.loading && !ticketsResource.error && ticketsResource.result?.data.length === 0 ? (
+            <Copy muted size="small">La cuenta no registra entradas para este filtro.</Copy>
+          ) : null}
+          <View style={{ gap: 10 }}>
+            {ticketsResource.result?.data.map((ticket) => (
+              <View
+                key={ticket.id}
+                style={{
+                  padding: 12,
+                  borderRadius: radius.md,
+                  backgroundColor: colors.surfaceAlt,
+                  borderWidth: 1,
+                  borderColor: ticket.concert_status === "CANCELLED" ? colors.dangerBorder : colors.border,
+                  flexDirection: bento.mobile ? "column" : "row",
+                  gap: 12,
+                  alignItems: bento.mobile ? "stretch" : "center",
+                }}
+              >
+                {ticket.concert_image_url ? (
+                  <Image
+                    source={{ uri: ticket.concert_image_url }}
+                    accessibilityLabel={ticket.concert_name}
+                    style={{
+                      width: bento.mobile ? "100%" : 76,
+                      height: bento.mobile ? 120 : 76,
+                      borderRadius: radius.sm,
+                      backgroundColor: colors.surface,
+                    }}
+                    resizeMode="cover"
+                  />
+                ) : null}
+                <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
+                  <View style={styles.between}>
+                    <Copy weight="700">{ticket.concert_name}</Copy>
+                    <View style={ticket.status === "VALID" && !ticket.is_past ? styles.badge : styles.badgeMuted}>
+                      <Copy size="label" color={ticket.status === "VALID" && !ticket.is_past ? colors.accentText : colors.muted}>
+                        {ticket.is_past ? "HISTORIAL" : "PRÓXIMA"} · {statusLabel(ticket.status).toUpperCase()}
+                      </Copy>
+                    </View>
+                  </View>
+                  <Copy muted size="small">
+                    Fecha del evento: {dateLabel(ticket.start_datetime)}
+                    {ticket.end_datetime ? ` → ${dateLabel(ticket.end_datetime)}` : ""} · Estado show: {statusLabel(ticket.concert_status)}
+                  </Copy>
+                  <Copy muted size="small">
+                    Lugar: {[ticket.venue_name, ticket.venue_address, ticket.city_name].filter(Boolean).join(" · ") || "A confirmar"}
+                  </Copy>
+                  <Copy size="small">
+                    {ticket.ticket_type_name} · Cantidad en ítem: {ticket.order_item_quantity} · Ref.: {ticket.ticket_reference}
+                  </Copy>
+                  <Copy muted size="small">
+                    Compra {ticket.purchase_public_code} ({statusLabel(ticket.purchase_status)}) · Adquirida el {dateLabel(ticket.purchased_at)}
+                    {ticket.used_at ? ` · Validada el ${dateLabel(ticket.used_at)}` : ""}
+                  </Copy>
+                  {ticket.cancellation_info ? (
+                    <Copy size="small" color={colors.dangerText}>
+                      Cancelación/Arrepentimiento: {ticket.cancellation_info.mode}
+                      {ticket.cancellation_info.requested_at ? ` (${dateLabel(ticket.cancellation_info.requested_at)})` : ""}
+                      {ticket.cancellation_info.refund_status ? ` · ${ticket.cancellation_info.refund_status}` : ""}
+                    </Copy>
+                  ) : null}
+                </View>
+              </View>
+            ))}
+          </View>
+          <Pager pagination={ticketsResource.result?.pagination} onPage={setTicketPage} />
+        </Card>
+      )}
     </Page>
   );
 }
@@ -447,26 +607,32 @@ export const ACTIONS: Record<AuditAction, string> = {
   ORDER_PAYMENT_APPROVED: "Pago simulado aprobado",
   ORDER_PAYMENT_REJECTED: "Pago simulado rechazado",
   ORDER_REFUNDED: "Compra reembolsada",
+  ORDER_CANCELLED: "Compra cancelada",
+  TICKET_WITHDRAWN: "Arrepentimiento de entrada",
   SERVICE_PROVIDER_VERIFIED: "Empresa verificada",
   SERVICE_PROVIDER_UNVERIFIED: "Verificación quitada",
   ESTABLISHMENT_APPROVED: "Establecimiento aprobado",
   ESTABLISHMENT_REJECTED: "Establecimiento rechazado",
   CONCERT_PUBLISHED: "Concierto publicado",
   CONCERT_CANCELLED: "Concierto cancelado",
+  CONCERT_RESCHEDULED: "Concierto reprogramado",
   RESERVATION_REFUNDED: "Reserva de espacio reembolsada",
   PROFILE_REQUESTED: "Solicitud de perfil",
   PROFILE_REQUEST_APPROVED: "Solicitud de perfil aprobada",
   PROFILE_REQUEST_REJECTED: "Solicitud de perfil rechazada",
+  VERIFICATION_RESENT: "Verificación reenviada",
 };
 
 const ENTITIES: Record<AuditEntity, string> = {
   USER: "Cuentas",
   ORDER: "Compras",
+  TICKET: "Entradas",
   SERVICE_PROVIDER: "Empresas de servicios",
   ESTABLISHMENT: "Establecimientos",
   CONCERT: "Conciertos",
   RESERVATION: "Reservas de espacios",
   PROFILE_REQUEST: "Solicitudes de perfil",
+  PROMOTION: "Promociones",
 };
 
 // GET /admin/audit (users.manage), newest first, filterable by target or actor.

@@ -29,9 +29,6 @@ export default function OrganizationsScreen() {
     });
   return (
     <Page title="Organizaciones" subtitle="Dueños de espacios y empresas de servicios registradas en Venti.">
-      <View style={styles.row}>
-        <Button title="Volver a administración" secondary onPress={() => router.push("/admin")} />
-      </View>
       <Card variant="subtle">
         <Field label="Buscar por nombre, slug o email" value={search} onChangeText={(value) => { setSearch(value); setPage(1); }} />
         <View style={styles.row}>

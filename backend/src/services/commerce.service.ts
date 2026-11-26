@@ -4,12 +4,111 @@ import { cents } from '../utils/money.util.ts';
 import { applyPromotion, normalizePromotionCode, type PromotionQuote } from '../utils/promotion.util.ts';
 import { PERMISSIONS as P, can } from '../utils/access.util.js';
 import { createQrToken } from '../utils/qr.util.ts';
+import { evaluateTicketWithdrawal, isConcertPast } from '../utils/withdrawal.util.ts';
 import { CommerceRepository, type OrderKeyRow, type PurchaseRow, type ScanResult } from '../repositories/commerce.repository.ts';
-import type { Database, Principal, ConcertRow, TicketRow } from '../types/management.types.ts';
-import { purchaseSchema, promotionValidationSchema, validationSchema, type PurchaseInput, type PromotionValidationInput, type PageQuery, type ValidationInput, type CreatePromotionInput, type UpdatePromotionInput, type PromotionQuery } from '../validators/commerce.schemas.ts';
+import type { Database, Principal, ConcertRow, TicketRow, Row } from '../types/management.types.ts';
+import { purchaseSchema, promotionValidationSchema, ticketQuerySchema, validationSchema, type PurchaseInput, type PromotionValidationInput, type PageQuery, type TicketQuery, type ValidationInput, type CreatePromotionInput, type UpdatePromotionInput, type PromotionQuery } from '../validators/commerce.schemas.ts';
 
 export const SIMULATED_PURCHASE_NOTICE = 'Pago simulado: no se cobró dinero real ni se guardaron datos de tarjeta.';
+export const SIMULATED_REFUND_NOTICE = 'Entorno con pagos simulados: la entrada fue anulada y la devolución simulada quedó registrada para seguimiento.';
 export type PaymentOutcome = 'APPROVED' | 'REJECTED';
+
+function parseAuditDetails(raw: unknown): Record<string, unknown> | null {
+    if (!raw) return null;
+    if (typeof raw === 'object' && !Array.isArray(raw)) return raw as Record<string, unknown>;
+    if (typeof raw === 'string') {
+        try {
+            const parsed = JSON.parse(raw);
+            return typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)
+                ? parsed as Record<string, unknown>
+                : null;
+        } catch {
+            return null;
+        }
+    }
+    return null;
+}
+
+function shapeTicketRow(row: Row, now = new Date()) {
+    const startDatetime = row.start_datetime as Date | string | null | undefined;
+    const endDatetime = row.end_datetime as Date | string | null | undefined;
+    const concertStatus = String(row.concert_status ?? '');
+    const past = isConcertPast({ status: concertStatus, start_datetime: startDatetime, end_datetime: endDatetime }, now);
+    const details = parseAuditDetails(row.cancellation_details);
+    const alreadyWithdrawn = details?.mode === 'LEGAL_WITHDRAWAL' || details?.reason === 'LEGAL_WITHDRAWAL';
+    const withdrawal = evaluateTicketWithdrawal({
+        ticketStatus: String(row.status ?? ''),
+        usedAt: row.used_at as Date | string | null | undefined,
+        ticketCreatedAt: row.created_at as Date | string | null | undefined,
+        purchaseStatus: String(row.purchase_status ?? ''),
+        purchaseConfirmedAt: row.purchase_confirmed_at as Date | string | null | undefined,
+        purchaseCreatedAt: row.purchase_created_at as Date | string | null | undefined,
+        concertStatus,
+        concertStart: startDatetime,
+        concertEnd: endDatetime,
+        alreadyWithdrawn,
+        now,
+    });
+    const usable = row.status === 'VALID' && concertStatus === 'PUBLISHED' && row.purchase_status === 'CONFIRMED' && !past;
+    const { cancellation_details: _rawDetails, cancellation_at: rawCancelAt, owner_user_id: _ownerId, ...rest } = row;
+    const refundStatus = String(row.purchase_refund_status ?? 'NONE');
+    const cancellationInfo =
+        row.status === 'CANCELLED' || concertStatus === 'CANCELLED' || details || row.purchase_status === 'CANCELLED'
+            ? {
+                mode: String(details?.mode ?? (concertStatus === 'CANCELLED' ? 'EVENT_CANCELLED' : alreadyWithdrawn ? 'LEGAL_WITHDRAWAL' : 'ORDER_CANCELLED')),
+                reason: typeof details?.user_reason === 'string'
+                    ? details.user_reason
+                    : concertStatus === 'CANCELLED'
+                      ? 'Evento cancelado por la organización/administración.'
+                      : alreadyWithdrawn
+                        ? 'Arrepentimiento de compra aplicado.'
+                        : 'Compra cancelada.',
+                requested_at: (details?.requested_at as string | undefined) ?? (rawCancelAt instanceof Date ? rawCancelAt.toISOString() : (rawCancelAt as string | null)) ?? (row.purchase_cancelled_at instanceof Date ? row.purchase_cancelled_at.toISOString() : (row.purchase_cancelled_at as string | null)) ?? null,
+                refund_status: String(details?.refund_mode ?? (refundStatus === 'REFUNDED' ? 'SIMULATED_REFUNDED' : 'NONE')),
+                refund_amount: details?.refunded_amount != null ? String(details.refunded_amount) : null,
+                simulated: true,
+              }
+            : null;
+    return {
+        ...rest,
+        is_past: past,
+        is_usable: usable,
+        is_rescheduled: Boolean(row.rescheduled_at),
+        rescheduled_at: row.rescheduled_at ?? null,
+        withdrawal,
+        cancellation_info: cancellationInfo,
+    };
+}
+
+function shapePurchaseRow(row: PurchaseRow, now = new Date()) {
+    const startDatetime = (row.start_datetime ?? null) as Date | string | null;
+    const endDatetime = (row.end_datetime ?? null) as Date | string | null;
+    const concertStatus = row.concert_status ? String(row.concert_status) : 'PUBLISHED';
+    const confirmedAt = (row.confirmed_at ?? null) as Date | string | null;
+    const createdAt = (row.created_at ?? null) as Date | string | null;
+    const past = startDatetime
+        ? isConcertPast({ status: concertStatus, start_datetime: startDatetime, end_datetime: endDatetime }, now)
+        : false;
+    const withdrawal = evaluateTicketWithdrawal({
+        ticketStatus: row.status === 'CONFIRMED' ? 'VALID' : row.status === 'CANCELLED' ? 'CANCELLED' : 'INVALID',
+        usedAt: null,
+        ticketCreatedAt: confirmedAt ?? createdAt,
+        purchaseStatus: row.status,
+        purchaseConfirmedAt: confirmedAt,
+        purchaseCreatedAt: createdAt,
+        concertStatus,
+        concertStart: startDatetime,
+        concertEnd: endDatetime,
+        alreadyWithdrawn: row.status === 'CANCELLED',
+        now,
+    });
+    return {
+        ...row,
+        is_past: past,
+        is_rescheduled: Boolean(row.rescheduled_at),
+        withdrawal,
+    };
+}
 
 function fail(status: number, code: string, message: string): never { throw new AppError(status, code, message, undefined); }
 // ER_DUP_ENTRY sobre la clave de idempotencia: otra solicitud con la misma clave ganó la carrera.
@@ -115,9 +214,19 @@ export class CommerceService {
         if (original.request_hash !== requestHash) fail(409, 'IDEMPOTENCY_KEY_REUSED', 'La clave ya se usó con otra compra.');
         return { purchase: { ...required(await repo.purchase(original.id)), items: await repo.items(original.id) }, replayed: true };
     }
-    purchases(user: Principal, query: PageQuery) { return this.run(false, repo => repo.purchases(user.id, query)); }
+    purchases(user: Principal, query: PageQuery) {
+        return this.run(false, async repo => {
+            const now = await repo.now();
+            const result = await repo.purchases(user.id, query);
+            return { ...result, data: result.data.map(row => shapePurchaseRow(row as PurchaseRow, now)) };
+        });
+    }
     async purchase(id: string, user: Principal) {
-        return this.run(false, async repo => ({ ...required(await repo.purchase(id, ownerFilter(user))), items: await repo.items(id), payments: await repo.payments(id) }));
+        return this.run(false, async repo => {
+            const now = await repo.now();
+            const row = required(await repo.purchase(id, ownerFilter(user)));
+            return { ...shapePurchaseRow(row, now), items: await repo.items(id), payments: await repo.payments(id) };
+        });
     }
     // confirm = pago simulado: APPROVED confirma la compra y emite las entradas con sus QR; REJECTED registra el rechazo y deja la orden PENDING.
     // cancel sobre una compra CONFIRMED equivale a un reembolso: anula las entradas/QR, devuelve el stock y marca el pago como REFUNDED.
@@ -226,8 +335,15 @@ export class CommerceService {
                 if (tickets.some(ticket => ticket.used_at !== null)) fail(409, 'TICKET_ALREADY_USED', 'La compra contiene entradas utilizadas.');
                 if (purchase.status === 'CONFIRMED' && [...concerts.values()].some(concert => concert.status !== 'CANCELLED' && concert.start_datetime <= now))
                     fail(409, 'CANCELLATION_CLOSED', 'El concierto ya comenzó.');
-                // Al cancelar una orden confirmada se libera el stock, se anulan sus tickets/QR y se reembolsa el pago simulado.
-                if (purchase.status === 'CONFIRMED') for (const item of initial.items) await repo.sold(item, -1);
+                const activeItemCounts = purchase.status === 'CONFIRMED' ? await repo.activeItemTicketCounts(id) : new Map<string, number>();
+                const anyEventCancelled = [...concerts.values()].some(concert => concert.status === 'CANCELLED');
+                // Al cancelar una orden confirmada se libera el stock aún activo, se anulan sus tickets/QR y se reembolsa el pago simulado.
+                if (purchase.status === 'CONFIRMED') {
+                    for (const item of initial.items) {
+                        const activeQty = activeItemCounts.get(String(item.id)) ?? 0;
+                        await repo.releaseStockCount(item.ticket_type_id, activeQty);
+                    }
+                }
                 await repo.invalidateTickets(id);
                 await repo.setPurchaseStatus(id, 'CANCELLED');
                 if (purchase.status === 'CONFIRMED') {
@@ -238,9 +354,31 @@ export class CommerceService {
                         await repo.promotions.lock(purchase.promotion_id);
                         promotionReleased = await repo.promotions.release(purchase.promotion_id, id);
                     }
+                    const firstConcert = concerts.values().next().value;
+                    const confirmedAt = (purchase.confirmed_at ?? null) as Date | string | null;
+                    const createdAt = (purchase.created_at ?? null) as Date | string | null;
+                    const withdrawalCheck = firstConcert
+                        ? evaluateTicketWithdrawal({
+                            ticketStatus: 'VALID',
+                            ticketCreatedAt: confirmedAt ?? createdAt,
+                            purchaseStatus: 'CONFIRMED',
+                            purchaseConfirmedAt: confirmedAt,
+                            purchaseCreatedAt: createdAt,
+                            concertStatus: firstConcert.status,
+                            concertStart: firstConcert.start_datetime,
+                            concertEnd: firstConcert.end_datetime,
+                            now,
+                          })
+                        : null;
+                    const mode = anyEventCancelled
+                        ? 'EVENT_CANCELLED'
+                        : withdrawalCheck?.eligible
+                          ? 'LEGAL_WITHDRAWAL'
+                          : 'VOLUNTARY_CANCELLATION';
                     await repo.audit({ actor: user.id, action: 'ORDER_REFUNDED', target: purchase.user_id, entity: { type: 'ORDER', id },
                         details: { amount: purchase.total, currency: purchase.currency, refunded_payments: refunded, simulated: true,
-                            by_owner: purchase.user_id === user.id, promotion_code: purchase.promotion_code, promotion_released: promotionReleased } });
+                            by_owner: purchase.user_id === user.id, mode, refund_mode: 'SIMULATED_REFUNDED',
+                            promotion_code: purchase.promotion_code, promotion_released: promotionReleased } });
                 }
             }
             return { expired: false as const, replayed: false as const, data: await this.details(repo, id) };
@@ -253,10 +391,122 @@ export class CommerceService {
         return (result as { replayed?: boolean }).replayed ? { ...result.data, replayed: true } : result.data;
     }
     private async details(repo: CommerceRepository, id: string) {
-        return { ...required(await repo.purchase(id)), items: await repo.items(id), payments: await repo.payments(id), simulated: true, notice: SIMULATED_PURCHASE_NOTICE };
+        const now = await repo.now();
+        return { ...shapePurchaseRow(required(await repo.purchase(id)), now), items: await repo.items(id), payments: await repo.payments(id), simulated: true, notice: SIMULATED_PURCHASE_NOTICE };
     }
-    tickets(user: Principal, query: PageQuery) { return this.run(false, repo => repo.tickets(user.id, query)); }
-    ticket(id: string, user: Principal) { return this.run(false, async repo => required(await repo.ticket(id, ownerFilter(user)))); }
+    tickets(user: Principal, query: TicketQuery) {
+        const parsed = ticketQuerySchema.parse(query);
+        return this.run(false, async repo => {
+            const now = await repo.now();
+            const result = await repo.tickets(user.id, parsed);
+            return { ...result, data: result.data.map(row => shapeTicketRow(row, now)) };
+        });
+    }
+    ticket(id: string, user: Principal) {
+        return this.run(false, async repo => {
+            const now = await repo.now();
+            return shapeTicketRow(required(await repo.ticket(id, ownerFilter(user))), now);
+        });
+    }
+    // Botón de arrepentimiento (Ley 24.240 art. 34, CCyC art. 1110, Disp. 954/2025):
+    // valida propiedad, vigencia legal (10 días corridos y hasta 24h antes del evento), anula el QR de forma transaccional
+    // y registra el seguimiento de reembolso simulado.
+    async withdrawTicket(id: string, user: Principal, reason?: string) {
+        const initial = await this.run(false, async repo => required(await repo.ticket(id, ownerFilter(user))));
+        const updatedTicket = await this.run(true, async repo => {
+            const purchase = required(await repo.lockPurchase(String(initial.purchase_id)));
+            owner(purchase, user);
+            const concert = required(await repo.concert(String(initial.concert_id)));
+            const ticket = required(await repo.lockTicketForWithdrawal(id));
+            await repo.type(String(ticket.ticket_type_id), true);
+            const now = await repo.now();
+            const alreadyWithdrawn = await repo.hasTicketWithdrawalAudit(id);
+            const evaluation = evaluateTicketWithdrawal({
+                ticketStatus: String(ticket.status),
+                usedAt: ticket.used_at as Date | string | null | undefined,
+                ticketCreatedAt: ticket.created_at as Date | string | null | undefined,
+                purchaseStatus: String(purchase.status),
+                purchaseConfirmedAt: (purchase.confirmed_at ?? null) as Date | string | null,
+                purchaseCreatedAt: (purchase.created_at ?? null) as Date | string | null,
+                concertStatus: concert.status,
+                concertStart: concert.start_datetime,
+                concertEnd: concert.end_datetime,
+                alreadyWithdrawn,
+                now,
+            });
+            if (!evaluation.eligible) {
+                const statusMap: Record<string, { http: number; code: string }> = {
+                    EVENT_CANCELLED: { http: 409, code: 'EVENT_CANCELLED' },
+                    ALREADY_USED: { http: 409, code: 'TICKET_ALREADY_USED' },
+                    ALREADY_WITHDRAWN: { http: 409, code: 'ALREADY_WITHDRAWN' },
+                    EVENT_PASSED: { http: 409, code: 'EVENT_PASSED' },
+                    TOO_CLOSE_TO_EVENT: { http: 409, code: 'WITHDRAWAL_TOO_CLOSE_TO_EVENT' },
+                    WINDOW_EXPIRED: { http: 409, code: 'WITHDRAWAL_WINDOW_EXPIRED' },
+                    NOT_ELIGIBLE: { http: 409, code: 'INVALID_STATE' },
+                };
+                const mapped = statusMap[evaluation.category] ?? { http: 409, code: 'WITHDRAWAL_NOT_ELIGIBLE' };
+                fail(mapped.http, mapped.code, evaluation.reason);
+            }
+            if (await repo.cancelSingleTicket(id) !== 1) {
+                fail(409, 'ALREADY_WITHDRAWN', 'La entrada ya no admite arrepentimiento porque cambió de estado.');
+            }
+            await repo.releaseStockCount(String(ticket.ticket_type_id), 1);
+            const remainingActive = await repo.activeOrderTicketCount(purchase.id);
+            const subtotalNum = Number(purchase.subtotal ?? purchase.total ?? 0);
+            const totalNum = Number(purchase.total ?? 0);
+            const unitPriceNum = Number(ticket.unit_price ?? 0);
+            const proportionalRefund =
+                subtotalNum > 0
+                    ? Math.round(((unitPriceNum / subtotalNum) * totalNum) * 100) / 100
+                    : 0;
+            let orderFullyCancelled = false;
+            if (remainingActive === 0) {
+                orderFullyCancelled = true;
+                await repo.setPurchaseStatus(purchase.id, 'CANCELLED');
+                await repo.refund(purchase.id);
+                if (purchase.promotion_id) {
+                    await repo.promotions.lock(purchase.promotion_id);
+                    await repo.promotions.release(purchase.promotion_id, purchase.id);
+                }
+            }
+            const requestedAt = now.toISOString();
+            await repo.audit({
+                actor: user.id,
+                action: 'TICKET_WITHDRAWN',
+                target: purchase.user_id,
+                entity: { type: 'TICKET', id },
+                details: {
+                    mode: 'LEGAL_WITHDRAWAL',
+                    reason: 'LEGAL_WITHDRAWAL',
+                    user_reason: reason?.trim() || null,
+                    legal_basis: evaluation.legal_basis,
+                    purchase_id: purchase.id,
+                    ticket_id: id,
+                    concert_id: concert.id,
+                    refunded_amount: proportionalRefund.toFixed(2),
+                    currency: purchase.currency,
+                    order_fully_cancelled: orderFullyCancelled,
+                    refund_mode: orderFullyCancelled ? 'SIMULATED_REFUNDED' : 'SIMULATED_PARTIAL_RECORDED',
+                    simulated: true,
+                    deadline_at: evaluation.effective_deadline_at,
+                    requested_at: requestedAt,
+                },
+            });
+            await repo.insertSystemNotification(
+                purchase.user_id,
+                purchase.id,
+                concert.id,
+                'Arrepentimiento procesado',
+                `Se procesó el arrepentimiento de tu entrada #${id} para ${concert.name}. El código QR fue anulado. ${orderFullyCancelled ? 'El pago simulado de la orden quedó marcado como reembolsado.' : `Se registró la anulación parcial (monto proporcional simulado: ${purchase.currency} ${proportionalRefund.toFixed(2)}).`}`,
+            );
+            return shapeTicketRow(required(await repo.ticket(id)), now);
+        });
+        return {
+            ...updatedTicket,
+            simulated: true,
+            notice: SIMULATED_REFUND_NOTICE,
+        };
+    }
     // Valida un código QR escaneado en puerta: verifica permisos del staff, estado del ticket/orden/concierto
     // y marca la entrada como USED de forma atómica registrando cada intento en `ticket_validations`.
     async validate(input: ValidationInput, user: Principal) {
@@ -279,9 +529,14 @@ export class CommerceService {
             if (ticket.concert_id !== parsed.concertId) return reject('WRONG_CONCERT', 409, 'WRONG_CONCERT', 'La entrada corresponde a otro concierto.');
             // Bloquea la orden padre para evitar carreras con reembolsos o escaneos simultáneos.
             const purchase = required(await repo.lockPurchase(ticket.purchase_id));
+            const now = await repo.now();
             if (ticket.status === 'USED' || ticket.used_at !== null) return reject('ALREADY_USED', 409, 'ALREADY_USED', 'La entrada ya fue utilizada.');
-            if (ticket.status === 'CANCELLED' || purchase.status === 'CANCELLED' || concert.status === 'CANCELLED')
-                return reject('CANCELLED', 409, 'CANCELLED', 'Entrada o concierto cancelado.');
+            if (concert.status === 'CANCELLED')
+                return reject('CANCELLED', 409, 'CANCELLED', 'El evento fue cancelado; la entrada no está habilitada para ingresar.');
+            if (ticket.status === 'CANCELLED' || purchase.status === 'CANCELLED')
+                return reject('CANCELLED', 409, 'CANCELLED', 'Entrada o compra cancelada.');
+            if (concert.status === 'FINISHED' || isConcertPast(concert, now))
+                return reject('CANCELLED', 409, 'CONCERT_ENDED', 'El concierto ya finalizó; la entrada histórica no puede utilizarse.');
             if (ticket.status !== 'VALID' || purchase.status !== 'CONFIRMED' || concert.status !== 'PUBLISHED')
                 fail(409, 'INVALID', 'Entrada inválida.');
             // Actualización condicional (status = 'VALID' AND used_at IS NULL) para impedir doble ingreso concurrente.

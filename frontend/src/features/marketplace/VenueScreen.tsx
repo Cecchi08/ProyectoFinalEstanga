@@ -93,7 +93,6 @@ export default function VenueScreen() {
       eyebrow="VENTI · FICHA DE ESPACIO"
       title={venue?.name ?? "Espacio"}
       subtitle={venue ? `${venue.establishment_name} · ${venue.city_name}` : undefined}
-      actions={<Button title="Volver a espacios" secondary onPress={() => router.push("/marketplace")} />}
     >
       <FormScope form={validation}>
         <ResourceState {...resource} retry={() => void resource.reload()} />
