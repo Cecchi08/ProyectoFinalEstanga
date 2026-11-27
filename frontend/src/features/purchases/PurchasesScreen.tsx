@@ -1,7 +1,8 @@
-import { useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { router, useLocalSearchParams } from "expo-router";
 import { useResource } from "../../hooks/useResource";
 import { api } from "../../services/api";
+import { query } from "../../services/http";
 import type { Purchase } from "../../types/api";
 import { ActivityIndicator, Text, View } from "react-native";
 import {
@@ -10,6 +11,7 @@ import {
   formatCardNumber,
   validateSimulatedCard,
 } from "../concerts/purchaseAttempt";
+import { fromArgDateTimeToUtcIso, toArgDateParts } from "../marketplace/time";
 import { WithdrawalPolicyBanner } from "../tickets/WithdrawalNotice";
 import {
   ActionFeedback,
@@ -18,6 +20,7 @@ import {
   Card,
   ConfirmModal,
   Copy,
+  DateTimeField,
   Field,
   HoldIndicator,
   Notice,
@@ -33,6 +36,7 @@ import {
   styles,
   useAction,
   useBento,
+  useDebouncedValue,
   useHoldSync,
 } from "../../components/ui";
 
@@ -40,25 +44,248 @@ import {
 const refundLabel = (purchase: Purchase) =>
   purchase.refund_status === "REFUNDED" ? " · Reembolsada" : "";
 
-// Pantalla de historial de compras del usuario (pendientes, confirmadas y reembolsadas).
+const PURCHASE_STATUS_FILTERS = [
+  { key: "", label: "Todas" },
+  { key: "CONFIRMED", label: "Completadas" },
+  { key: "PENDING", label: "Pendientes" },
+  { key: "CANCELLED", label: "Canceladas" },
+  { key: "REFUNDED", label: "Reembolsadas" },
+  { key: "EXPIRED", label: "Vencidas" },
+] as const;
+
+// Pantalla de historial de compras del usuario con buscador, filtros por estado/fecha/evento/establecimiento y sincronización automática.
 export default function PurchasesScreen() {
-  // Página actual del listado de órdenes.
   const [page, setPage] = useState(1);
+  const [expanded, setExpanded] = useState(false);
+  const [invalid, setInvalid] = useState("");
+  const [draft, setDraft] = useState<{
+    q: string;
+    status: string;
+    concert_id: string;
+    establishment_id: string;
+    date_from: string;
+    date_to: string;
+  }>({
+    q: "",
+    status: "",
+    concert_id: "",
+    establishment_id: "",
+    date_from: "",
+    date_to: "",
+  });
+  const [filters, setFilters] = useState<Record<string, string>>({});
+  const filtersRef = useRef(filters);
+  filtersRef.current = filters;
+  const debouncedDraft = useDebouncedValue(draft, 350);
   const { mobile } = useBento();
-  // Consulta órdenes propias al backend.
-  const resource = useResource<Purchase[]>(`/purchases/me?page=${page}`);
+
+  const commitFilters = useCallback(
+    (source: typeof draft) => {
+      if (source.date_from && source.date_to && source.date_from > source.date_to) {
+        setInvalid("La fecha desde no puede ser posterior a la fecha hasta.");
+        return;
+      }
+      setInvalid("");
+      const next: Record<string, string> = {};
+      if (source.q.trim()) next.q = source.q.trim().replace(/\s+/g, " ");
+      if (source.status) next.status = source.status;
+      if (source.concert_id) next.concert_id = source.concert_id;
+      if (source.establishment_id) next.establishment_id = source.establishment_id;
+      if (source.date_from.trim()) {
+        const ymd = toArgDateParts(source.date_from)?.dateStr ?? source.date_from.trim();
+        next.date_from = fromArgDateTimeToUtcIso(ymd, "00:00");
+      }
+      if (source.date_to.trim()) {
+        const ymd = toArgDateParts(source.date_to)?.dateStr ?? source.date_to.trim();
+        next.date_to = new Date(`${ymd}T23:59:59.999-03:00`).toISOString();
+      }
+      if (query(filtersRef.current) !== query(next)) {
+        setFilters(next);
+        setPage(1);
+      }
+    },
+    [],
+  );
+
+  useEffect(() => {
+    commitFilters(debouncedDraft);
+  }, [debouncedDraft, commitFilters]);
+
+  const resource = useResource<Purchase[]>(
+    `/purchases/me${query({ page, limit: 20, ...filters })}`,
+  );
+  const totalPages = resource.result?.pagination?.total_pages;
+  useEffect(() => {
+    if (totalPages !== undefined && totalPages >= 1 && page > totalPages) {
+      setPage(totalPages);
+    }
+  }, [page, totalPages]);
+
+  const hasActiveFilters = useMemo(
+    () =>
+      Boolean(
+        draft.q.trim() ||
+          draft.status ||
+          draft.concert_id ||
+          draft.establishment_id ||
+          draft.date_from ||
+          draft.date_to,
+      ),
+    [draft],
+  );
+
+  const clearFilters = () => {
+    const empty = {
+      q: "",
+      status: "",
+      concert_id: "",
+      establishment_id: "",
+      date_from: "",
+      date_to: "",
+    };
+    setDraft(empty);
+    setFilters({});
+    setInvalid("");
+    setPage(1);
+  };
+
   // Activa sincronización periódica mientras exista alguna reserva PENDING.
   const hasPending = Boolean(resource.result?.data.some((p) => p.status === "PENDING"));
-  useHoldSync(hasPending, () => void resource.reload());
+  useHoldSync(hasPending, () => void resource.reload({ silent: true }));
+
+  const concertFacets = resource.result?.facets?.concerts ?? [];
+  const establishmentFacets = resource.result?.facets?.establishments ?? [];
+
   return (
     <Page
       eyebrow="VENTI · ÓRDENES Y ENTRADAS"
       title="Mis compras"
-      subtitle="Historial de compras de entradas, estado de emisión y reembolsos."
+      subtitle="Buscá por evento, establecimiento o código de referencia y filtrá por estado o fecha."
     >
+      <Card>
+        <Field
+          label="Buscar compras"
+          placeholder="Evento, establecimiento o referencia (ej. ORD-...)"
+          value={draft.q}
+          onChangeText={(q) => setDraft((prev) => ({ ...prev, q }))}
+          onSubmitEditing={() => commitFilters(draft)}
+        />
+        <View style={styles.row}>
+          {PURCHASE_STATUS_FILTERS.map((item) => (
+            <Button
+              key={item.key || "all"}
+              title={item.label}
+              secondary={draft.status !== item.key}
+              onPress={() => {
+                const next = { ...draft, status: item.key };
+                setDraft(next);
+                commitFilters(next);
+              }}
+            />
+          ))}
+        </View>
+        <View style={styles.row}>
+          <Button
+            title={expanded ? "Ocultar filtros" : "Más filtros"}
+            secondary
+            onPress={() => setExpanded((prev) => !prev)}
+          />
+          {hasActiveFilters && (
+            <Button title="Limpiar filtros" secondary onPress={clearFilters} />
+          )}
+        </View>
+        {expanded && (
+          <View
+            style={{
+              gap: 12,
+              paddingTop: 12,
+              borderTopWidth: 1,
+              borderColor: colors.border,
+            }}
+          >
+            <View style={styles.formRow}>
+              <DateTimeField
+                label="Fecha de compra desde"
+                mode="date"
+                value={draft.date_from}
+                onChange={(date_from) => setDraft((prev) => ({ ...prev, date_from }))}
+              />
+              <DateTimeField
+                label="Fecha de compra hasta"
+                mode="date"
+                value={draft.date_to}
+                onChange={(date_to) => setDraft((prev) => ({ ...prev, date_to }))}
+              />
+            </View>
+            {concertFacets.length > 0 && (
+              <View style={{ gap: 6 }}>
+                <Copy size="label" muted>Filtrar por evento</Copy>
+                <View style={styles.row}>
+                  <Button
+                    title="Todos los eventos"
+                    secondary={draft.concert_id !== ""}
+                    onPress={() => {
+                      const next = { ...draft, concert_id: "" };
+                      setDraft(next);
+                      commitFilters(next);
+                    }}
+                  />
+                  {concertFacets.map((c) => (
+                    <Button
+                      key={c.id}
+                      title={c.name}
+                      secondary={draft.concert_id !== c.id}
+                      onPress={() => {
+                        const next = { ...draft, concert_id: c.id };
+                        setDraft(next);
+                        commitFilters(next);
+                      }}
+                    />
+                  ))}
+                </View>
+              </View>
+            )}
+            {establishmentFacets.length > 0 && (
+              <View style={{ gap: 6 }}>
+                <Copy size="label" muted>Filtrar por establecimiento</Copy>
+                <View style={styles.row}>
+                  <Button
+                    title="Todos los establecimientos"
+                    secondary={draft.establishment_id !== ""}
+                    onPress={() => {
+                      const next = { ...draft, establishment_id: "" };
+                      setDraft(next);
+                      commitFilters(next);
+                    }}
+                  />
+                  {establishmentFacets.map((e) => (
+                    <Button
+                      key={e.id}
+                      title={e.name}
+                      secondary={draft.establishment_id !== e.id}
+                      onPress={() => {
+                        const next = { ...draft, establishment_id: e.id };
+                        setDraft(next);
+                        commitFilters(next);
+                      }}
+                    />
+                  ))}
+                </View>
+              </View>
+            )}
+          </View>
+        )}
+        <Notice message={invalid} error />
+      </Card>
+
       <ResourceState
         {...resource}
-        empty={!resource.result?.data.length}
+        empty={!resource.loading && resource.result?.data.length === 0}
+        emptyMessage={
+          hasActiveFilters
+            ? "No encontramos compras que coincidan con tu búsqueda o filtros."
+            : "Todavía no realizaste compras de entradas."
+        }
         retry={() => void resource.reload()}
         skeleton="list"
       />
@@ -80,9 +307,14 @@ export default function PurchasesScreen() {
                 <Copy strong>
                   {purchase.concert_name ?? "Compra de entradas"}
                 </Copy>
-                {purchase.artist_name || purchase.venue_name ? (
+                {purchase.artist_name || purchase.establishment_name || purchase.venue_name ? (
                   <Copy muted>
-                    {[purchase.artist_name, purchase.venue_name].filter(Boolean).join(" · ")}
+                    {[
+                      purchase.artist_name,
+                      purchase.establishment_name ?? purchase.venue_name,
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")}
                   </Copy>
                 ) : null}
                 <Copy muted>
@@ -100,7 +332,7 @@ export default function PurchasesScreen() {
                   <HoldIndicator
                     expiresAt={purchase.expires_at}
                     active={purchase.status === "PENDING"}
-                    onExpire={() => void resource.reload()}
+                    onExpire={() => void resource.reload({ silent: true })}
                   />
                 )}
               </View>

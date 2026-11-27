@@ -131,7 +131,7 @@ export function domainsForPath(path: string | null): SyncDomain[] {
   if (base === "/admin/organizations") return ["admin_organizations", "marketplace_ops", "services_ops"];
 
   if (base === "/organizer/statistics" || base.endsWith("/statistics") || base === "/admin/statistics") {
-    return ["statistics", "concerts", "purchases", "tickets"];
+    return ["statistics", "concerts", "purchases", "tickets", "promotions_sig", "admin_promotions"];
   }
 
   return [];
@@ -176,7 +176,7 @@ export function domainsForMutation(path: string): SyncDomain[] {
     return ["concerts", "tickets", "statistics", "proposals"];
   }
 
-  if (base.startsWith("/admin/promotions")) return ["admin_promotions", "promotions_sig", "concerts"];
+  if (base.startsWith("/admin/promotions")) return ["admin_promotions", "promotions_sig", "concerts", "statistics"];
   if (base.startsWith("/purchases")) return ["purchases", "concerts", "tickets", "statistics", "notifications", "admin_promotions", "promotions_sig", "admin_users"];
   if (base === "/tickets/validate") return ["tickets", "staff", "statistics", "admin_users"];
   if (base.startsWith("/tickets/") && base.endsWith("/withdraw")) {
@@ -311,6 +311,8 @@ export function setSessionScope(userId: string | null): void {
   if (nextScope === sessionScope) return;
   sessionScope = nextScope;
   syncEpoch++;
+  syncInFlight = null;
+  pendingSync = false;
   knownVersions = {};
   resourceCache.clear();
   for (const key of Object.keys(domainBumps)) delete domainBumps[key];
@@ -394,7 +396,7 @@ export async function syncNow(options?: { skipNotifyFor?: readonly SyncDomain[];
     await flight;
   } finally {
     if (syncInFlight === flight) syncInFlight = null;
-    if (pendingSync) {
+    if (epoch === syncEpoch && pendingSync) {
       pendingSync = false;
       if (isForegroundAndOnline()) void syncNow();
     }
@@ -433,7 +435,7 @@ export function handleApiMutation(path: string, body: unknown, responseData: unk
   }
 
   // Parche inmediato de detalle exacto si la respuesta devuelve el objeto entidad actualizado.
-  const detailMatch = /^(\/(?:concerts|artists|proposals|purchases|tickets|admin\/users|marketplace\/quotes|marketplace\/reservations|marketplace\/venues|services\/providers|services\/offerings|services\/quotes)\/\d+)(?:\/[a-z-]+)?$/.exec(base);
+  const detailMatch = /^(\/(?:concerts|artists|proposals|purchases|tickets|admin\/users|admin\/promotions|marketplace\/quotes|marketplace\/reservations|marketplace\/venues|services\/providers|services\/offerings|services\/quotes)\/\d+)(?:\/[a-z-]+)?$/.exec(base);
   if (detailMatch && isObj(responseData)) {
     const detailPath = detailMatch[1];
     const detailKey = cacheKey(detailPath);

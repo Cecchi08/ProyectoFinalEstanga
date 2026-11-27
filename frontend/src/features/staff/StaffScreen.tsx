@@ -53,19 +53,13 @@ export default function StaffScreen() {
           : "Seleccioná uno de tus conciertos asignados."
       }
       actions={
-        !selected ? (
-          <Button
-            title="Actualizar conciertos"
-            secondary
-            onPress={() => void assignments.reload()}
-          />
-        ) : (
+        selected ? (
           <Button
             title="Cambiar concierto"
             secondary
             onPress={() => setSelected(null)}
           />
-        )
+        ) : undefined
       }
     >
       {!selected ? (
@@ -150,13 +144,6 @@ export default function StaffScreen() {
               <SectionHeader
                 title="Asistentes"
                 subtitle="Una fila por entrada emitida. El nombre corresponde al comprador."
-                action={
-                  <Button
-                    title="Actualizar asistentes"
-                    secondary
-                    onPress={() => void attendees.reload()}
-                  />
-                }
               />
             </Card>
             <ResourceState

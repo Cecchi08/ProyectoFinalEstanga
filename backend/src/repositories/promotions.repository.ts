@@ -18,12 +18,29 @@ export class PromotionsRepository {
     private async execute(sql: string, params: Value[] = []): Promise<number> {
         return (await this.connection.execute<ResultSetHeader>(sql, params))[0].affectedRows;
     }
-    // Normaliza tipos numéricos y nulos de una fila de `promotions`.
-    private map(row: RowDataPacket | undefined): PromotionRow | undefined {
+    // Normaliza tipos numéricos, nulos y estado efectivo (vencimiento/agotamiento real) de una fila de `promotions`.
+    private map(row: RowDataPacket | undefined): (PromotionRow & { effective_status: 'ACTIVE' | 'INACTIVE' | 'EXPIRED'; is_expired: boolean; is_exhausted: boolean }) | undefined {
         if (!row) return undefined;
-        return { ...row, id: String(row.id), concert_id: text(row.concert_id), discount_value: String(row.discount_value),
-            min_order_amount: String(row.min_order_amount), max_uses: row.max_uses === null ? null : Number(row.max_uses),
-            current_uses: Number(row.current_uses) } as PromotionRow;
+        const maxUses = row.max_uses === null ? null : Number(row.max_uses);
+        const currentUses = Number(row.current_uses);
+        const validUntil = new Date(row.valid_until as string | Date);
+        const rawStatus = String(row.status) as PromotionRow['status'];
+        const isExpired = rawStatus === 'EXPIRED' || (!Number.isNaN(validUntil.getTime()) && validUntil.getTime() < Date.now());
+        const isExhausted = maxUses !== null && currentUses >= maxUses;
+        const effectiveStatus: 'ACTIVE' | 'INACTIVE' | 'EXPIRED' =
+            rawStatus === 'INACTIVE' ? 'INACTIVE' : isExpired ? 'EXPIRED' : 'ACTIVE';
+        return {
+            ...row,
+            id: String(row.id),
+            concert_id: text(row.concert_id),
+            discount_value: String(row.discount_value),
+            min_order_amount: String(row.min_order_amount),
+            max_uses: maxUses,
+            current_uses: currentUses,
+            effective_status: effectiveStatus,
+            is_expired: isExpired,
+            is_exhausted: isExhausted,
+        } as PromotionRow & { effective_status: 'ACTIVE' | 'INACTIVE' | 'EXPIRED'; is_expired: boolean; is_exhausted: boolean };
     }
     // Lectura simple (sin bloqueo): usada para vista previa/cotización; la validación definitiva ocurre bajo lock al confirmar.
     async byCode(code: string): Promise<PromotionRow | undefined> {
@@ -88,13 +105,19 @@ export class PromotionsRepository {
         const values: Value[] = [];
 
         if (params.q) {
-            conditions.push('(p.code LIKE ? OR p.description LIKE ?)');
-            const search = `%${params.q.trim()}%`;
-            values.push(search, search);
+            const terms = params.q.trim().split(/\s+/).filter(Boolean).slice(0, 5);
+            for (const term of terms) {
+                conditions.push('(p.code LIKE ? OR p.description LIKE ?)');
+                const pattern = `%${term}%`;
+                values.push(pattern, pattern);
+            }
         }
-        if (params.status) {
-            conditions.push('p.status = ?');
-            values.push(params.status);
+        if (params.status === 'ACTIVE') {
+            conditions.push("p.status = 'ACTIVE' AND p.valid_until >= UTC_TIMESTAMP()");
+        } else if (params.status === 'INACTIVE') {
+            conditions.push("p.status = 'INACTIVE'");
+        } else if (params.status === 'EXPIRED') {
+            conditions.push("(p.status = 'EXPIRED' OR (p.status = 'ACTIVE' AND p.valid_until < UTC_TIMESTAMP()))");
         }
 
         const where = conditions.join(' AND ');
@@ -152,8 +175,13 @@ export class PromotionsRepository {
 
     async update(id: string, data: {
         description?: string;
+        discountType?: 'PERCENTAGE' | 'FIXED';
+        discountValue?: number;
+        minOrderAmount?: number;
+        concertId?: string | null;
         status?: 'ACTIVE' | 'INACTIVE';
         maxUses?: number | null;
+        validFrom?: Date;
         validUntil?: Date;
     }): Promise<PromotionRow | undefined> {
         const sets: string[] = [];
@@ -162,6 +190,22 @@ export class PromotionsRepository {
             sets.push('description = ?');
             values.push(data.description.trim());
         }
+        if (data.discountType !== undefined) {
+            sets.push('discount_type = ?');
+            values.push(data.discountType);
+        }
+        if (data.discountValue !== undefined) {
+            sets.push('discount_value = ?');
+            values.push(data.discountValue.toFixed(2));
+        }
+        if (data.minOrderAmount !== undefined) {
+            sets.push('min_order_amount = ?');
+            values.push(data.minOrderAmount.toFixed(2));
+        }
+        if (data.concertId !== undefined) {
+            sets.push('concert_id = ?');
+            values.push(data.concertId || null);
+        }
         if (data.status !== undefined) {
             sets.push('status = ?');
             values.push(data.status);
@@ -169,6 +213,10 @@ export class PromotionsRepository {
         if (data.maxUses !== undefined) {
             sets.push('max_uses = ?');
             values.push(data.maxUses);
+        }
+        if (data.validFrom !== undefined) {
+            sets.push('valid_from = ?');
+            values.push(data.validFrom);
         }
         if (data.validUntil !== undefined) {
             sets.push('valid_until = ?');

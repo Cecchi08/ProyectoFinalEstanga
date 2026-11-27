@@ -88,13 +88,14 @@ export default function ConcertDetail() {
     }
   }, [itemsSignature, appliedPromotion]);
 
-  // Si una promoción aplicada se modifica, agota o desactiva desde otra sesión, se revalida en vivo.
+  // Si una promoción aplicada se modifica, agota o desactiva desde otra sesión (o cambian precios), se revalida en vivo.
   const appliedPromoCode = appliedPromotion?.code ?? null;
   const selectedItemsRef = useRef(selectedItems);
   selectedItemsRef.current = selectedItems;
+  const ticketTypesSig = concert?.ticket_types.map((t) => `${t.id}:${t.price}:${t.stock_available ?? ""}`).join(",") ?? "";
   useEffect(() => {
     if (!appliedPromoCode || !id) return;
-    return subscribeDomains(["promotions_sig", "admin_promotions"], () => {
+    const revalidatePromo = () => {
       const currentItems = selectedItemsRef.current;
       if (!currentItems.length) return;
       void api
@@ -114,8 +115,10 @@ export default function ConcertDetail() {
               : "La promoción aplicada dejó de estar disponible.",
           );
         });
-    });
-  }, [appliedPromoCode, id]);
+    };
+    revalidatePromo();
+    return subscribeDomains(["promotions_sig", "admin_promotions"], revalidatePromo);
+  }, [appliedPromoCode, id, ticketTypesSig]);
 
   const estimatedTotal = concert
     ? selectedItems.reduce((acc, item) => {

@@ -2,7 +2,7 @@ import type { Request, Response } from 'express';
 import { AppError, unauthorized } from '../utils/app-error.util.js';
 import { CommerceService } from '../services/commerce.service.ts';
 import { idSchema } from '../validators/management.schemas.ts';
-import { idempotencyKeySchema, pageSchema, purchasePaymentSchema, promotionQuerySchema, ticketQuerySchema, withdrawSchema } from '../validators/commerce.schemas.ts';
+import { idempotencyKeySchema, purchasePaymentSchema, purchaseQuerySchema, promotionQuerySchema, ticketQuerySchema, withdrawSchema } from '../validators/commerce.schemas.ts';
 
 // Helpers locales para extraer usuario autenticado, validar ID numérico de ruta y responder JSON estándar.
 const principal = (req: Request) => { if (!req.user) throw unauthorized(); return req.user; };
@@ -51,9 +51,9 @@ export class CommerceController {
             res.json({ success: true, data: result.data, pagination: { page: query.page, limit: query.limit, total: result.total, total_pages: Math.ceil(result.total / query.limit) } });
             return;
         }
-        const query = pageSchema.parse(raw);
+        const query = purchaseQuerySchema.parse(raw);
         const result = await this.service.purchases(principal(req), query);
-        res.json({ success: true, data: result.data, pagination: { ...query, total: result.total, total_pages: Math.ceil(result.total / query.limit) } });
+        res.json({ success: true, data: result.data, facets: result.facets, pagination: { page: query.page, limit: query.limit, total: result.total, total_pages: Math.ceil(result.total / query.limit) } });
     };
     // Valida un código QR escaneado en puerta por personal Staff.
     validate = async (req: Request, res: Response) => { ok(res, await this.service.validate(req.body, principal(req))); };

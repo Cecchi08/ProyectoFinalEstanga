@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import type { PoolConnection, ResultSetHeader, RowDataPacket } from 'mysql2/promise';
 import type { Row, Value, TicketRow, ConcertRow } from '../types/management.types.ts';
-import type { PageQuery, TicketQuery } from '../validators/commerce.schemas.ts';
+import type { PurchaseQuery, TicketQuery } from '../validators/commerce.schemas.ts';
 import { NotificationsRepository } from './notifications.repository.ts';
 import { ticketTypeSelect } from './management.repository.ts';
 import { audit, type AuditEntry } from './audit.repository.ts';
@@ -37,6 +37,8 @@ const purchaseSelect = `SELECT o.id, o.public_code, o.user_id, ${effectiveStatus
     (SELECT c.status FROM order_items oi JOIN concerts c ON c.id = oi.concert_id WHERE oi.order_id = o.id LIMIT 1) AS concert_status,
     (SELECT c.artist_name FROM order_items oi JOIN concerts c ON c.id = oi.concert_id WHERE oi.order_id = o.id LIMIT 1) AS artist_name,
     (SELECT c.venue_name FROM order_items oi JOIN concerts c ON c.id = oi.concert_id WHERE oi.order_id = o.id LIMIT 1) AS venue_name,
+    (SELECT e.id FROM order_items oi JOIN concerts c ON c.id = oi.concert_id LEFT JOIN venues v ON v.id = c.venue_id LEFT JOIN establishments e ON e.id = v.establishment_id WHERE oi.order_id = o.id LIMIT 1) AS establishment_id,
+    (SELECT COALESCE(e.name, c.venue_name) FROM order_items oi JOIN concerts c ON c.id = oi.concert_id LEFT JOIN venues v ON v.id = c.venue_id LEFT JOIN establishments e ON e.id = v.establishment_id WHERE oi.order_id = o.id LIMIT 1) AS establishment_name,
     (SELECT c.starts_at FROM order_items oi JOIN concerts c ON c.id = oi.concert_id WHERE oi.order_id = o.id LIMIT 1) AS start_datetime,
     (SELECT c.ends_at FROM order_items oi JOIN concerts c ON c.id = oi.concert_id WHERE oi.order_id = o.id LIMIT 1) AS end_datetime,
     (SELECT MAX(al.created_at) FROM order_items oi JOIN admin_audit_log al ON al.entity_type = 'CONCERT' AND al.entity_id = oi.concert_id AND al.action = 'CONCERT_RESCHEDULED' WHERE oi.order_id = o.id) AS rescheduled_at
@@ -147,11 +149,82 @@ export class CommerceRepository {
             FROM order_items oi JOIN ticket_types tt ON tt.id = oi.ticket_type_id LEFT JOIN concerts c ON c.id = oi.concert_id
             WHERE oi.order_id = ? ORDER BY oi.ticket_type_id`, [id]);
     }
-    async purchases(userId: string, query: PageQuery) {
-        const total = Number((await this.rows('SELECT COUNT(*) AS total FROM orders WHERE user_id = ?', [userId]))[0].total);
-        const data = await this.rows(`${purchaseSelect} WHERE o.user_id = ? ORDER BY o.id DESC LIMIT ? OFFSET ?`,
-            [userId, String(query.limit), String((query.page - 1) * query.limit)]);
-        return { data, total };
+    async purchases(userId: string, query: PurchaseQuery) {
+        const where: string[] = ['o.user_id = ?'];
+        const values: Value[] = [userId];
+        if (query.q) {
+            const terms = query.q.trim().split(/\s+/).filter(Boolean).slice(0, 6);
+            for (const term of terms) {
+                const pattern = `%${term}%`;
+                where.push(`(
+                    o.public_code LIKE ?
+                    OR EXISTS (
+                        SELECT 1 FROM order_items oi
+                        JOIN concerts c ON c.id = oi.concert_id
+                        LEFT JOIN venues v ON v.id = c.venue_id
+                        LEFT JOIN establishments e ON e.id = v.establishment_id
+                        WHERE oi.order_id = o.id
+                          AND (
+                            c.title LIKE ?
+                            OR c.artist_name LIKE ?
+                            OR COALESCE(c.venue_name, '') LIKE ?
+                            OR COALESCE(v.name, '') LIKE ?
+                            OR COALESCE(e.name, '') LIKE ?
+                          )
+                    )
+                )`);
+                values.push(pattern, pattern, pattern, pattern, pattern, pattern);
+            }
+        }
+        if (query.status === 'CONFIRMED') {
+            where.push("o.status = 'CONFIRMED'");
+        } else if (query.status === 'PENDING') {
+            where.push("o.status = 'PENDING' AND o.expires_at > NOW()");
+        } else if (query.status === 'CANCELLED') {
+            where.push("o.status = 'CANCELLED'");
+        } else if (query.status === 'REFUNDED') {
+            where.push("o.refund_status = 'REFUNDED'");
+        } else if (query.status === 'EXPIRED') {
+            where.push("(o.status = 'EXPIRED' OR (o.status = 'PENDING' AND (o.expires_at IS NULL OR o.expires_at <= NOW())))");
+        }
+        if (query.concert_id) {
+            where.push('EXISTS (SELECT 1 FROM order_items oi WHERE oi.order_id = o.id AND oi.concert_id = ?)');
+            values.push(query.concert_id);
+        }
+        if (query.establishment_id) {
+            where.push(`EXISTS (SELECT 1 FROM order_items oi JOIN concerts c ON c.id = oi.concert_id
+                JOIN venues v ON v.id = c.venue_id WHERE oi.order_id = o.id AND v.establishment_id = ?)`);
+            values.push(query.establishment_id);
+        }
+        if (query.date_from) {
+            where.push('o.created_at >= ?');
+            values.push(query.date_from);
+        }
+        if (query.date_to) {
+            where.push('o.created_at <= ?');
+            values.push(query.date_to);
+        }
+        const clause = where.join(' AND ');
+        const total = Number((await this.rows(`SELECT COUNT(*) AS total FROM orders o WHERE ${clause}`, values))[0].total);
+        const data = await this.rows(`${purchaseSelect} WHERE ${clause} ORDER BY o.created_at DESC, o.id DESC LIMIT ? OFFSET ?`,
+            [...values, String(query.limit), String((query.page - 1) * query.limit)]);
+        const concertsFacet = await this.rows(
+            `SELECT DISTINCT c.id, c.title AS name FROM orders o
+             JOIN order_items oi ON oi.order_id = o.id
+             JOIN concerts c ON c.id = oi.concert_id
+             WHERE o.user_id = ? ORDER BY c.title ASC, c.id ASC`,
+            [userId],
+        );
+        const establishmentsFacet = await this.rows(
+            `SELECT DISTINCT e.id, e.name FROM orders o
+             JOIN order_items oi ON oi.order_id = o.id
+             JOIN concerts c ON c.id = oi.concert_id
+             JOIN venues v ON v.id = c.venue_id
+             JOIN establishments e ON e.id = v.establishment_id
+             WHERE o.user_id = ? ORDER BY e.name ASC, e.id ASC`,
+            [userId],
+        );
+        return { data, total, facets: { concerts: concertsFacet, establishments: establishmentsFacet } };
     }
     async setPurchaseStatus(id: string, status: 'EXPIRED' | 'CANCELLED'): Promise<void> {
         // chk_orders_cancelled requires cancelled_at for CANCELLED.

@@ -70,10 +70,25 @@ export const createPromotionSchema = z.strictObject({
 
 export const updatePromotionSchema = z.strictObject({
     description: z.string().trim().min(3).max(255).optional(),
+    discountType: z.enum(['PERCENTAGE', 'FIXED']).optional(),
+    discountValue: z.coerce.number().positive().optional(),
+    minOrderAmount: z.coerce.number().min(0).optional(),
+    concertId: idSchema.optional().nullable(),
     status: z.enum(['ACTIVE', 'INACTIVE']).optional(),
     maxUses: z.coerce.number().int().positive().optional().nullable(),
     validFrom: z.coerce.date().optional(),
     validUntil: z.coerce.date().optional(),
+});
+
+export const purchaseQuerySchema = z.strictObject({
+    page: z.coerce.number().int().min(1).max(1000000).default(1),
+    limit: z.coerce.number().int().min(1).max(100).default(20),
+    q: z.string().trim().max(150).optional(),
+    status: z.enum(['CONFIRMED', 'PENDING', 'CANCELLED', 'REFUNDED', 'EXPIRED']).optional(),
+    concert_id: idSchema.optional(),
+    establishment_id: idSchema.optional(),
+    date_from: z.coerce.date().optional(),
+    date_to: z.coerce.date().optional(),
 });
 
 export const ticketQuerySchema = z.strictObject({
@@ -90,6 +105,7 @@ export type PromotionValidationInput = z.output<typeof promotionValidationSchema
 export type ValidatePromotionInput = PromotionValidationInput;
 export type ValidationInput = z.output<typeof validationSchema>;
 export type PageQuery = z.output<typeof pageSchema>;
+export type PurchaseQuery = z.output<typeof purchaseQuerySchema>;
 export type TicketQuery = z.output<typeof ticketQuerySchema>;
 export type WithdrawInput = z.output<typeof withdrawSchema>;
 export type PromotionQuery = z.output<typeof promotionQuerySchema>;

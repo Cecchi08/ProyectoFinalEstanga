@@ -441,13 +441,6 @@ export default function ConcertList({
           <SectionHeader
             title="Recomendados para vos"
             subtitle="Sugerencias personalizadas de Venti basadas en tus entradas adquiridas."
-            action={
-              <Button
-                title="Actualizar recomendaciones"
-                secondary
-                onPress={() => void recResource.reload()}
-              />
-            }
           />
           <BentoGrid>
             {recs.map((item, index) => (

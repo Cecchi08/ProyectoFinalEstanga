@@ -235,6 +235,10 @@ export interface Envelope<T> {
     upcoming_total?: number;
     history_total?: number;
   };
+  facets?: {
+    concerts?: Named[];
+    establishments?: Named[];
+  };
 }
 export interface Notification {
   id: string;
@@ -359,6 +363,8 @@ export interface Purchase {
   concert_status?: string | null;
   artist_name?: string | null;
   venue_name?: string | null;
+  establishment_id?: string | null;
+  establishment_name?: string | null;
   start_datetime?: string | null;
   end_datetime?: string | null;
   rescheduled_at?: string | null;
@@ -412,6 +418,9 @@ export interface AdminPromotion {
   max_uses: number | null;
   current_uses: number;
   status: "ACTIVE" | "INACTIVE" | "EXPIRED";
+  effective_status?: "ACTIVE" | "INACTIVE" | "EXPIRED";
+  is_expired?: boolean;
+  is_exhausted?: boolean;
   valid_from: string;
   valid_until: string;
   created_at: string;

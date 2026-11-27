@@ -18,8 +18,8 @@ export default function NotificationsScreen() {
   const bento = useBento();
   const cols = bento.isDesktop ? 2 : 1;
 
-  // Recarga la bandeja cada vez que la pantalla vuelve a enfocarse.
-  useFocusEffect(useCallback(() => { void resource.reload(); }, [resource.reload]));
+  // Revalida silenciosamente la bandeja cada vez que la pantalla vuelve a enfocarse.
+  useFocusEffect(useCallback(() => { void resource.reload({ silent: true }); }, [resource.reload]));
   // Marca una notificación puntual o todas como leídas y actualiza el contador global.
   const read = (id?: string) => action.run(async () => {
     await api.request(id ? `/notifications/${id}/read` : '/notifications/read-all', { method: 'POST' });
@@ -44,7 +44,6 @@ export default function NotificationsScreen() {
         </View>
         <View style={styles.row}>
           <Button title="Marcar todas como leídas" disabled={action.busy || !resource.result?.data.unread_count} onPress={() => void read()} />
-          <Button title="Actualizar" secondary onPress={() => { void resource.reload(); void badge.reload(); }} />
         </View>
       </View>
     </Card>

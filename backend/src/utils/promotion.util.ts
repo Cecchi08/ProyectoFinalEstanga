@@ -14,7 +14,7 @@ export interface PromotionRow {
     status: 'ACTIVE' | 'INACTIVE' | 'EXPIRED';
     valid_from: Date;
     valid_until: Date;
-    [column: string]: string | number | Date | null;
+    [column: string]: string | number | boolean | Date | null | undefined;
 }
 
 export interface PromotionQuote {

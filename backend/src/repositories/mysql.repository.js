@@ -74,7 +74,11 @@ export class MysqlAuthRepository {
         return row ? { recommendations_enabled: Boolean(row.recommendations_enabled), notifications_enabled: Boolean(row.notifications_enabled) } : null;
     }
     async markVerified(id) { await this.connection.execute('UPDATE users SET email_verified_at = COALESCE(email_verified_at, UTC_TIMESTAMP()) WHERE id = ?', [id]); }
-    async recordLogin(id) { await this.connection.execute('UPDATE users SET last_login_at = UTC_TIMESTAMP() WHERE id = ?', [id]); }
+    async recordLogin(id) {
+        await this.connection.execute('UPDATE users SET last_login_at = UTC_TIMESTAMP() WHERE id = ?', [id]);
+        const row = (await this.rows('SELECT last_login_at FROM users WHERE id = ?', [id]))[0];
+        return row?.last_login_at ?? new Date();
+    }
     async setPassword(id, hash) { await this.connection.execute('UPDATE users SET password_hash = ? WHERE id = ?', [hash, id]); }
     // Columns come only from AuthService.updateProfile's whitelist, never from request keys.
     async updateProfile(id, fields) {

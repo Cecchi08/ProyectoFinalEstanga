@@ -1,5 +1,5 @@
 // Pantalla de administración de promociones y cupones de descuento para Venti.
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { View } from "react-native";
 import { useAuth } from "../../contexts/AuthContext";
 import { useResource } from "../../hooks/useResource";
@@ -7,12 +7,14 @@ import { useDebouncedValue } from "../../hooks/useDebouncedValue";
 import { api } from "../../services/api";
 import { query } from "../../services/http";
 import type { AdminPromotion } from "../../types/api";
+import { fromArgDateTimeToUtcIso, toArgDateParts } from "../marketplace/time";
 import {
   ActionFeedback,
   BentoGrid,
   Button,
   Card,
   Copy,
+  DateTimeField,
   Field,
   FormScope,
   Page,
@@ -47,7 +49,7 @@ interface FormState {
   validUntil: string;
 }
 
-const defaultForm: FormState = {
+const makeDefaultForm = (): FormState => ({
   code: "",
   description: "",
   discountType: "PERCENTAGE",
@@ -55,9 +57,160 @@ const defaultForm: FormState = {
   minOrderAmount: "0.00",
   concertId: "",
   maxUses: "",
-  validFrom: new Date().toISOString().slice(0, 10),
-  validUntil: new Date(Date.now() + 30 * 24 * 3600 * 1000).toISOString().slice(0, 10),
-};
+  validFrom: toArgDateParts(new Date().toISOString())?.dateStr ?? new Date().toISOString().slice(0, 10),
+  validUntil: toArgDateParts(new Date(Date.now() + 30 * 24 * 3600 * 1000).toISOString())?.dateStr ?? new Date(Date.now() + 30 * 24 * 3600 * 1000).toISOString().slice(0, 10),
+});
+
+function validatePromoForm(formData: FormState, isCreate: boolean) {
+  if (isCreate && !formData.code.trim()) throw new Error("Ingresá el código promocional.");
+  if (!formData.description.trim() || formData.description.trim().length < 3) {
+    throw new Error("Ingresá una descripción de al menos 3 caracteres.");
+  }
+  const discountValue = Number(formData.discountValue);
+  if (!Number.isFinite(discountValue) || discountValue <= 0) {
+    throw new Error("El valor del descuento debe ser mayor a 0.");
+  }
+  if (formData.discountType === "PERCENTAGE" && discountValue > 100) {
+    throw new Error("El porcentaje de descuento no puede superar el 100%.");
+  }
+  const minOrderAmount = Number(formData.minOrderAmount || 0);
+  if (!Number.isFinite(minOrderAmount) || minOrderAmount < 0) {
+    throw new Error("La compra mínima no puede ser negativa.");
+  }
+  const maxUsesRaw = formData.maxUses.trim();
+  const maxUses = maxUsesRaw ? Number(maxUsesRaw) : null;
+  if (maxUses !== null && (!Number.isInteger(maxUses) || maxUses <= 0)) {
+    throw new Error("El límite máximo de usos debe ser un entero positivo o quedar vacío.");
+  }
+  if (!formData.validFrom.trim() || !formData.validUntil.trim()) {
+    throw new Error("Completá las fechas de vigencia desde y hasta.");
+  }
+  const fromYmd = toArgDateParts(formData.validFrom)?.dateStr ?? formData.validFrom.trim();
+  const untilYmd = toArgDateParts(formData.validUntil)?.dateStr ?? formData.validUntil.trim();
+  const validFrom = fromArgDateTimeToUtcIso(fromYmd, "00:00");
+  const validUntil = new Date(`${untilYmd}T23:59:59.000-03:00`).toISOString();
+  if (new Date(validUntil).getTime() <= new Date(validFrom).getTime()) {
+    throw new Error("La fecha de fin debe ser posterior a la fecha de inicio.");
+  }
+  return {
+    code: formData.code.trim().toUpperCase(),
+    description: formData.description.trim(),
+    discountType: formData.discountType,
+    discountValue,
+    minOrderAmount,
+    concertId: formData.concertId.trim() || null,
+    maxUses,
+    validFrom,
+    validUntil,
+  };
+}
+
+function PromotionFormFields({
+  formData,
+  setFormData,
+  isCreate,
+}: {
+  formData: FormState;
+  setFormData: (next: FormState) => void;
+  isCreate: boolean;
+}) {
+  return (
+    <View style={{ gap: 10 }}>
+      <View style={styles.formRow}>
+        {isCreate && (
+          <View style={{ flexGrow: 1, flexShrink: 1, flexBasis: 150, minWidth: 0 }}>
+            <Field
+              label="Código"
+              required
+              placeholder="Ej: TESTVENTI"
+              value={formData.code}
+              autoCapitalize="characters"
+              onChangeText={(v) => setFormData({ ...formData, code: v.toUpperCase() })}
+            />
+          </View>
+        )}
+        <View style={{ gap: 6, flexGrow: 1, flexShrink: 1, flexBasis: 200, minWidth: 0 }}>
+          <Copy size="label" muted>Tipo de Descuento</Copy>
+          <View style={styles.row}>
+            <Button
+              title="Porcentaje (%)"
+              secondary={formData.discountType !== "PERCENTAGE"}
+              onPress={() => setFormData({ ...formData, discountType: "PERCENTAGE" })}
+            />
+            <Button
+              title="Monto Fijo ($)"
+              secondary={formData.discountType !== "FIXED"}
+              onPress={() => setFormData({ ...formData, discountType: "FIXED" })}
+            />
+          </View>
+        </View>
+        <View style={{ flexGrow: 1, flexShrink: 1, flexBasis: 130, minWidth: 0 }}>
+          <Field
+            label={formData.discountType === "PERCENTAGE" ? "Porcentaje (%)" : "Importe ($)"}
+            required
+            keyboardType="decimal-pad"
+            placeholder="Ej: 10.00"
+            value={formData.discountValue}
+            onChangeText={(v) => setFormData({ ...formData, discountValue: v })}
+          />
+        </View>
+      </View>
+
+      <Field
+        label="Descripción pública"
+        required
+        placeholder="Ej: 10% de descuento en entradas seleccionadas"
+        value={formData.description}
+        onChangeText={(v) => setFormData({ ...formData, description: v })}
+      />
+
+      <View style={styles.formRow}>
+        <View style={{ flexGrow: 1, flexShrink: 1, flexBasis: 140, minWidth: 0 }}>
+          <Field
+            label="Compra mínima ($)"
+            keyboardType="decimal-pad"
+            placeholder="0.00 para sin mínimo"
+            value={formData.minOrderAmount}
+            onChangeText={(v) => setFormData({ ...formData, minOrderAmount: v })}
+          />
+        </View>
+        <View style={{ flex: 1, minWidth: 140 }}>
+          <Field
+            label="Límite máx. usos"
+            keyboardType="number-pad"
+            placeholder="Vacío para ilimitado"
+            value={formData.maxUses}
+            onChangeText={(v) => setFormData({ ...formData, maxUses: v })}
+          />
+        </View>
+        <View style={{ flex: 1, minWidth: 140 }}>
+          <Field
+            label="ID Concierto (opcional)"
+            keyboardType="number-pad"
+            placeholder="Vacío para todos"
+            value={formData.concertId}
+            onChangeText={(v) => setFormData({ ...formData, concertId: v })}
+          />
+        </View>
+      </View>
+
+      <View style={styles.formRow}>
+        <DateTimeField
+          label="Válido desde"
+          mode="date"
+          value={formData.validFrom}
+          onChange={(v) => setFormData({ ...formData, validFrom: v })}
+        />
+        <DateTimeField
+          label="Válido hasta"
+          mode="date"
+          value={formData.validUntil}
+          onChange={(v) => setFormData({ ...formData, validUntil: v })}
+        />
+      </View>
+    </View>
+  );
+}
 
 export default function PromotionsAdminScreen() {
   const { can } = useAuth();
@@ -67,7 +220,7 @@ export default function PromotionsAdminScreen() {
   const [statusFilter, setStatusFilter] = useState<string>("ALL");
   const [editingPromo, setEditingPromo] = useState<AdminPromotion | null>(null);
   const [isCreating, setIsCreating] = useState(false);
-  const [formData, setFormData] = useState<FormState>(defaultForm);
+  const [formData, setFormData] = useState<FormState>(makeDefaultForm);
 
   const action = useAction();
   const createForm = useForm();
@@ -75,29 +228,32 @@ export default function PromotionsAdminScreen() {
   const bento = useBento();
   const cols = bento.cols;
 
-  // Query string memorizada para filtrar cupones por búsqueda y estado.
   const filterQuery = query({
     page,
     q: debouncedSearch.trim() || undefined,
     status: statusFilter === "ALL" ? undefined : statusFilter,
   });
 
-  // Carga de listado de cupones vía endpoint administrativo.
   const resource = useResource<AdminPromotion[]>(
     can("orders.read_all", "catalogs.manage") ? `/admin/promotions${filterQuery}` : null,
   );
 
+  const totalPages = resource.result?.pagination?.total_pages;
+  useEffect(() => {
+    if (totalPages !== undefined && totalPages >= 1 && page > totalPages) {
+      setPage(totalPages);
+    }
+  }, [page, totalPages]);
+
   const promos = resource.result?.data ?? [];
 
-  // Abre el panel de creación limpiando validaciones previas.
   const openCreate = () => {
     setEditingPromo(null);
     createForm.reset();
-    setFormData(defaultForm);
+    setFormData(makeDefaultForm());
     setIsCreating(true);
   };
 
-  // Precarga los datos de un cupón existente en el formulario de edición.
   const openEdit = (promo: AdminPromotion) => {
     setIsCreating(false);
     editForm.reset();
@@ -109,69 +265,41 @@ export default function PromotionsAdminScreen() {
       discountValue: promo.discount_value,
       minOrderAmount: promo.min_order_amount,
       concertId: promo.concert_id || "",
-      maxUses: promo.max_uses ? String(promo.max_uses) : "",
-      validFrom: promo.valid_from ? new Date(promo.valid_from).toISOString().slice(0, 10) : "",
-      validUntil: promo.valid_until ? new Date(promo.valid_until).toISOString().slice(0, 10) : "",
+      maxUses: promo.max_uses != null ? String(promo.max_uses) : "",
+      validFrom: promo.valid_from
+        ? (toArgDateParts(promo.valid_from)?.dateStr ?? new Date(promo.valid_from).toISOString().slice(0, 10))
+        : "",
+      validUntil: promo.valid_until
+        ? (toArgDateParts(promo.valid_until)?.dateStr ?? new Date(promo.valid_until).toISOString().slice(0, 10))
+        : "",
     });
   };
 
-  // Creación de cupón vía API con validación de campos y manejo de errores.
   const handleCreate = () =>
     action.run(async () => {
       createForm.assertValid();
-      if (!formData.code.trim()) throw new Error("Ingresá el código promocional.");
-      if (!formData.description.trim()) throw new Error("Ingresá una descripción para el cupón.");
-      const val = Number(formData.discountValue);
-      if (isNaN(val) || val <= 0) throw new Error("El valor del descuento debe ser mayor a 0.");
-      if (formData.discountType === "PERCENTAGE" && val > 100)
-        throw new Error("El porcentaje de descuento no puede superar el 100%.");
-
-      const body = {
-        code: formData.code.trim().toUpperCase(),
-        description: formData.description.trim(),
-        discountType: formData.discountType,
-        discountValue: val,
-        minOrderAmount: Number(formData.minOrderAmount || 0),
-        concertId: formData.concertId.trim() || null,
-        maxUses: formData.maxUses.trim() ? Number(formData.maxUses) : null,
-        validFrom: new Date(formData.validFrom).toISOString(),
-        validUntil: new Date(`${formData.validUntil}T23:59:59.000Z`).toISOString(),
-      };
-
-      await api.request("/admin/promotions/create", {
-        method: "POST",
-        body,
-      });
-
+      const body = validatePromoForm(formData, true);
+      await api.request("/admin/promotions/create", { method: "POST", body });
       createForm.reset();
       setIsCreating(false);
-      setFormData(defaultForm);
+      setFormData(makeDefaultForm());
       action.setMessage("Promoción creada con éxito.");
     });
 
-  // Actualización de cupón existente.
   const handleUpdate = (id: string) =>
     action.run(async () => {
       editForm.assertValid();
-      if (!formData.description.trim()) throw new Error("Ingresá una descripción para el cupón.");
+      const { code: _ignoredCode, ...rest } = validatePromoForm(formData, false);
       const body = {
-        description: formData.description.trim(),
-        status: editingPromo?.status,
-        maxUses: formData.maxUses.trim() ? Number(formData.maxUses) : null,
-        validUntil: new Date(`${formData.validUntil}T23:59:59.000Z`).toISOString(),
+        ...rest,
+        ...(editingPromo && editingPromo.status !== "EXPIRED" ? { status: editingPromo.status } : {}),
       };
-
-      await api.request(`/admin/promotions/${id}/update`, {
-        method: "POST",
-        body,
-      });
-
+      await api.request(`/admin/promotions/${id}/update`, { method: "POST", body });
       editForm.reset();
       setEditingPromo(null);
       action.setMessage("Promoción actualizada con éxito.");
     });
 
-  // Alternar estado activo / inactivo.
   const handleToggleStatus = (promo: AdminPromotion) =>
     action.run(async () => {
       const nextStatus = promo.status === "ACTIVE" ? "INACTIVE" : "ACTIVE";
@@ -182,12 +310,12 @@ export default function PromotionsAdminScreen() {
       action.setMessage(`Promoción ${nextStatus === "ACTIVE" ? "activada" : "desactivada"}.`);
     });
 
-  // Eliminación o desactivación de cupón.
   const handleDelete = (promo: AdminPromotion) =>
     action.run(async () => {
       const res = await api.request<{ deleted: boolean; deactivated: boolean }>(`/admin/promotions/${promo.id}/delete`, {
         method: "POST",
       });
+      if (editingPromo?.id === promo.id) setEditingPromo(null);
       action.setMessage(
         res.data?.deleted
           ? "Promoción eliminada definitivamente."
@@ -249,7 +377,6 @@ export default function PromotionsAdminScreen() {
         </View>
       </Card>
 
-      {/* Formulario de creación de cupón con validación */}
       {isCreating && (
         <Card variant="subtle">
           <SectionHeader
@@ -258,147 +385,27 @@ export default function PromotionsAdminScreen() {
             subtitle="Ingresá los datos del cupón. El código se guardará en mayúsculas sin espacios."
           />
           <FormScope form={createForm}>
-            <View style={{ gap: 10 }}>
-              <View style={styles.formRow}>
-                <View style={{ flexGrow: 1, flexShrink: 1, flexBasis: 150, minWidth: 0 }}>
-                  <Field
-                    label="Código"
-                    required
-                    placeholder="Ej: TESTVENTI"
-                    value={formData.code}
-                    autoCapitalize="characters"
-                    onChangeText={(v) => setFormData({ ...formData, code: v.toUpperCase() })}
-                  />
-                </View>
-                <View style={{ gap: 6, flexGrow: 1, flexShrink: 1, flexBasis: 200, minWidth: 0 }}>
-                  <Copy size="label" muted>Tipo de Descuento</Copy>
-                  <View style={styles.row}>
-                    <Button
-                      title="Porcentaje (%)"
-                      secondary={formData.discountType !== "PERCENTAGE"}
-                      onPress={() => setFormData({ ...formData, discountType: "PERCENTAGE" })}
-                    />
-                    <Button
-                      title="Monto Fijo ($)"
-                      secondary={formData.discountType !== "FIXED"}
-                      onPress={() => setFormData({ ...formData, discountType: "FIXED" })}
-                    />
-                  </View>
-                </View>
-                <View style={{ flexGrow: 1, flexShrink: 1, flexBasis: 130, minWidth: 0 }}>
-                  <Field
-                    label={formData.discountType === "PERCENTAGE" ? "Porcentaje (%)" : "Importe ($)"}
-                    required
-                    placeholder="Ej: 10.00"
-                    value={formData.discountValue}
-                    onChangeText={(v) => setFormData({ ...formData, discountValue: v })}
-                  />
-                </View>
-              </View>
-
-              <Field
-                label="Descripción pública"
-                required
-                placeholder="Ej: 10% de descuento en la compra de entradas para conciertos seleccionados"
-                value={formData.description}
-                onChangeText={(v) => setFormData({ ...formData, description: v })}
-              />
-
-              <View style={styles.formRow}>
-                <View style={{ flexGrow: 1, flexShrink: 1, flexBasis: 140, minWidth: 0 }}>
-                  <Field
-                    label="Compra mínima ($)"
-                    placeholder="0.00 para sin mínimo"
-                    value={formData.minOrderAmount}
-                    onChangeText={(v) => setFormData({ ...formData, minOrderAmount: v })}
-                  />
-                </View>
-                <View style={{ flex: 1, minWidth: 140 }}>
-                  <Field
-                    label="Límite máx. usos"
-                    placeholder="Vacío para ilimitado"
-                    value={formData.maxUses}
-                    onChangeText={(v) => setFormData({ ...formData, maxUses: v })}
-                  />
-                </View>
-                <View style={{ flex: 1, minWidth: 140 }}>
-                  <Field
-                    label="ID Concierto (opcional)"
-                    placeholder="Vacío para todos"
-                    value={formData.concertId}
-                    onChangeText={(v) => setFormData({ ...formData, concertId: v })}
-                  />
-                </View>
-              </View>
-
-              <View style={styles.formRow}>
-                <View style={{ flexGrow: 1, flexShrink: 1, flexBasis: 140, minWidth: 0 }}>
-                  <Field
-                    label="Válido desde (AAAA-MM-DD)"
-                    required
-                    placeholder="2026-01-01"
-                    value={formData.validFrom}
-                    onChangeText={(v) => setFormData({ ...formData, validFrom: v })}
-                  />
-                </View>
-                <View style={{ flex: 1, minWidth: 140 }}>
-                  <Field
-                    label="Válido hasta (AAAA-MM-DD)"
-                    required
-                    placeholder="2027-12-31"
-                    value={formData.validUntil}
-                    onChangeText={(v) => setFormData({ ...formData, validUntil: v })}
-                  />
-                </View>
-              </View>
-
-              <View style={[styles.row, { justifyContent: "flex-end", marginTop: 8 }]}>
-                <Button title="Cancelar" secondary onPress={() => setIsCreating(false)} />
-                <Button title="Guardar Cupón" onPress={handleCreate} disabled={action.busy} />
-              </View>
+            <PromotionFormFields formData={formData} setFormData={setFormData} isCreate />
+            <View style={[styles.row, { justifyContent: "flex-end", marginTop: 8 }]}>
+              <Button title="Cancelar" secondary onPress={() => setIsCreating(false)} />
+              <Button title="Guardar Cupón" onPress={() => void handleCreate()} disabled={action.busy} />
             </View>
           </FormScope>
         </Card>
       )}
 
-      {/* Formulario de edición */}
       {editingPromo && (
         <Card variant="subtle">
           <SectionHeader
             title={`Editar Cupón: ${editingPromo.code}`}
             icon={<TagIcon size={18} color={colors.text} />}
-            subtitle="Modificá la descripción, fecha de expiración o límite de usos."
+            subtitle="Modificá condiciones, porcentaje/importe, compra mínima, vigencia o límite de usos."
           />
           <FormScope form={editForm}>
-            <View style={{ gap: 10 }}>
-              <Field
-                label="Descripción"
-                required
-                value={formData.description}
-                onChangeText={(v) => setFormData({ ...formData, description: v })}
-              />
-              <View style={styles.formRow}>
-                <View style={{ flexGrow: 1, flexShrink: 1, flexBasis: 140, minWidth: 0 }}>
-                  <Field
-                    label="Límite máx. usos"
-                    placeholder="Vacío para ilimitado"
-                    value={formData.maxUses}
-                    onChangeText={(v) => setFormData({ ...formData, maxUses: v })}
-                  />
-                </View>
-                <View style={{ flex: 1, minWidth: 140 }}>
-                  <Field
-                    label="Válido hasta (AAAA-MM-DD)"
-                    required
-                    value={formData.validUntil}
-                    onChangeText={(v) => setFormData({ ...formData, validUntil: v })}
-                  />
-                </View>
-              </View>
-              <View style={[styles.row, { justifyContent: "flex-end", marginTop: 8 }]}>
-                <Button title="Cancelar" secondary onPress={() => setEditingPromo(null)} />
-                <Button title="Actualizar" onPress={() => handleUpdate(editingPromo.id)} disabled={action.busy} />
-              </View>
+            <PromotionFormFields formData={formData} setFormData={setFormData} isCreate={false} />
+            <View style={[styles.row, { justifyContent: "flex-end", marginTop: 8 }]}>
+              <Button title="Cancelar" secondary onPress={() => setEditingPromo(null)} />
+              <Button title="Guardar cambios" onPress={() => void handleUpdate(editingPromo.id)} disabled={action.busy} />
             </View>
           </FormScope>
         </Card>
@@ -409,8 +416,18 @@ export default function PromotionsAdminScreen() {
       {promos.length > 0 && (
         <BentoGrid>
           {promos.map((promo) => {
-            const isActive = promo.status === "ACTIVE";
-            const isExpired = promo.status === "EXPIRED";
+            const effectiveStatus =
+              promo.effective_status ??
+              (promo.status === "INACTIVE"
+                ? "INACTIVE"
+                : promo.valid_until && Date.parse(promo.valid_until) < Date.now()
+                  ? "EXPIRED"
+                  : promo.status);
+            const isExhausted =
+              promo.is_exhausted ?? (promo.max_uses != null && promo.current_uses >= promo.max_uses);
+            const isExpired = promo.is_expired ?? effectiveStatus === "EXPIRED";
+            const isActive = effectiveStatus === "ACTIVE" && !isExhausted;
+
             return (
               <View key={promo.id} style={[bento.cell(1, cols), { gap: 8 }]}>
                 <Card>
@@ -426,36 +443,45 @@ export default function PromotionsAdminScreen() {
                         {Number(promo.min_order_amount) > 0 ? ` · Mín. ${money(promo.min_order_amount)}` : ""}
                       </Copy>
                     </View>
-                    <View
-                      style={[
-                        styles.badge,
-                        {
-                          backgroundColor: isActive
-                            ? colors.primarySoft
-                            : isExpired
-                              ? colors.dangerSoft
-                              : colors.surfaceAlt,
-                          borderColor: isActive
-                            ? colors.primary
-                            : isExpired
-                              ? colors.dangerBorder
-                              : colors.border,
-                        },
-                      ]}
-                    >
-                      <Copy
-                        size="label"
-                        color={
-                          isActive
-                            ? colors.accent
-                            : isExpired
-                              ? colors.dangerText
-                              : colors.muted
-                        }
-                        weight="700"
+                    <View style={styles.row}>
+                      {isExhausted && (
+                        <View style={[styles.badgeMuted, { borderColor: colors.warningBorder, backgroundColor: colors.warningSoft }]}>
+                          <Copy size="label" color={colors.warningText} weight="700">
+                            AGOTADA
+                          </Copy>
+                        </View>
+                      )}
+                      <View
+                        style={[
+                          styles.badge,
+                          {
+                            backgroundColor: isActive
+                              ? colors.primarySoft
+                              : isExpired
+                                ? colors.dangerSoft
+                                : colors.surfaceAlt,
+                            borderColor: isActive
+                              ? colors.primary
+                              : isExpired
+                                ? colors.dangerBorder
+                                : colors.border,
+                          },
+                        ]}
                       >
-                        {PROMO_STATUS_LABELS[promo.status] || promo.status}
-                      </Copy>
+                        <Copy
+                          size="label"
+                          color={
+                            isActive
+                              ? colors.accent
+                              : isExpired
+                                ? colors.dangerText
+                                : colors.muted
+                          }
+                          weight="700"
+                        >
+                          {PROMO_STATUS_LABELS[effectiveStatus] || effectiveStatus}
+                        </Copy>
+                      </View>
                     </View>
                   </View>
 
@@ -481,14 +507,14 @@ export default function PromotionsAdminScreen() {
                   <View style={[styles.row, { marginTop: 6, gap: 8 }]}>
                     <Button title="Editar" secondary onPress={() => openEdit(promo)} />
                     <Button
-                      title={isActive ? "Desactivar" : "Activar"}
+                      title={promo.status === "ACTIVE" ? "Desactivar" : "Activar"}
                       secondary
-                      onPress={() => handleToggleStatus(promo)}
+                      onPress={() => void handleToggleStatus(promo)}
                     />
                     <Button
                       title="Eliminar"
                       secondary
-                      onPress={() => handleDelete(promo)}
+                      onPress={() => void handleDelete(promo)}
                     />
                   </View>
                 </Card>

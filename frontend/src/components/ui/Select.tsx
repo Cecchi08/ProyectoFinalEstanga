@@ -95,6 +95,12 @@ export function Select<Item extends SelectItem = SelectItem>({
   const resource = useResource<Item[]>(
     (open || needsResolution) && path ? appendQuery(path, { page, q: debouncedSearch.trim() }) : null,
   );
+  const totalPages = resource.result?.pagination?.total_pages;
+  useEffect(() => {
+    if (totalPages !== undefined && totalPages >= 1 && page > totalPages) {
+      setPage(totalPages);
+    }
+  }, [page, totalPages]);
 
   useEffect(() => {
     const items = resource.result?.data;

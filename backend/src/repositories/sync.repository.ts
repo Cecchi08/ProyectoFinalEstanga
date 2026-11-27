@@ -113,9 +113,15 @@ export class SyncRepository {
             )) AS services`,
         );
 
-        // Firma anónima de promociones activas (no expone códigos ni información privada).
+        // Firma anónima de promociones activas, expiradas por reloj y agotadas por tope de usos.
         columns.push(
-            `(SELECT CONCAT(COUNT(*), ':', COALESCE(BIT_XOR(CRC32(CONCAT_WS('|', id, status, discount_type, discount_value, min_order_amount, COALESCE(concert_id, ''), COALESCE(max_uses, ''), current_uses, ${ts('valid_from')}, ${ts('valid_until')}, ${ts('updated_at')}))), 0)) FROM promotions) AS promotions_sig`,
+            `(SELECT CONCAT(
+                COUNT(*), ':',
+                COALESCE(SUM(status = 'ACTIVE' AND valid_from <= UTC_TIMESTAMP() AND valid_until >= UTC_TIMESTAMP() AND (max_uses IS NULL OR current_uses < max_uses)), 0), ':',
+                COALESCE(SUM(status = 'ACTIVE' AND valid_until < UTC_TIMESTAMP()), 0), ':',
+                COALESCE(SUM(max_uses IS NOT NULL AND current_uses >= max_uses), 0), ':',
+                COALESCE(BIT_XOR(CRC32(CONCAT_WS('|', id, status, discount_type, discount_value, min_order_amount, COALESCE(concert_id, ''), COALESCE(max_uses, ''), current_uses, ${ts('valid_from')}, ${ts('valid_until')}, ${ts('updated_at')}))), 0)
+            ) FROM promotions) AS promotions_sig`,
         );
 
         // ---- Dominios privados del usuario autenticado ----
@@ -139,6 +145,7 @@ export class SyncRepository {
                     ${ts('MAX(updated_at)')}, ':',
                     COALESCE(SUM(status = 'PENDING' AND expires_at > NOW()), 0), ':',
                     COALESCE(SUM(status = 'PENDING' AND (expires_at IS NULL OR expires_at <= NOW())), 0), ':',
+                    COALESCE((SELECT ${ts('MAX(c.updated_at)')} FROM order_items oi JOIN concerts c ON c.id = oi.concert_id JOIN orders o2 ON o2.id = oi.order_id WHERE o2.user_id = ?), ''), ':',
                     COALESCE(BIT_XOR(CRC32(CONCAT_WS('|', id, status, refund_status, ${ts('updated_at')}))), 0)
                 ) FROM orders WHERE user_id = ?) AS purchases`,
                 `(SELECT CONCAT(
@@ -150,7 +157,7 @@ export class SyncRepository {
                     COALESCE(BIT_XOR(CRC32(CONCAT_WS('|', t.id, t.status, o.status, o.refund_status, c.status, ${ts('c.starts_at')}, ${ts('c.ends_at')}, ${ts('t.updated_at')}, ${ts('c.updated_at')}))), 0)
                 ) FROM tickets t JOIN order_items oi ON oi.id = t.order_item_id JOIN orders o ON o.id = oi.order_id JOIN concerts c ON c.id = t.concert_id WHERE o.user_id = ?) AS tickets`,
             );
-            params.push(user.id, user.id, user.id, user.id);
+            params.push(user.id, user.id, user.id, user.id, user.id);
 
             // Propuestas visibles al usuario.
             if (can(user, P.artistsAdmin)) {
@@ -258,11 +265,13 @@ export class SyncRepository {
             if (can(user, P.statisticsGlobal)) {
                 columns.push(
                     `(SELECT CONCAT(
-                        (SELECT CONCAT(COUNT(*), ':', ${ts('MAX(updated_at)')}) FROM orders),
+                        (SELECT CONCAT(COUNT(*), ':', COALESCE(SUM(total_amount), 0), ':', COALESCE(SUM(discount_amount), 0), ':', ${ts('MAX(updated_at)')}) FROM orders),
                         '|',
                         (SELECT CONCAT(COUNT(*), ':', COALESCE(SUM(status = 'USED'), 0), ':', ${ts('MAX(updated_at)')}) FROM tickets),
                         '|',
                         (SELECT CONCAT(COUNT(*), ':', ${ts('MAX(updated_at)')}) FROM concerts),
+                        '|',
+                        (SELECT CONCAT(COUNT(*), ':', ${ts('MAX(updated_at)')}, ':', COALESCE(SUM(current_uses), 0)) FROM promotions),
                         '|',
                         (SELECT COUNT(*) FROM users)
                     )) AS statistics`,
@@ -272,7 +281,7 @@ export class SyncRepository {
                     `(SELECT CONCAT(
                         (SELECT CONCAT(COUNT(*), ':', ${ts('MAX(c.updated_at)')}) FROM concerts c WHERE c.organizer_user_id = ?),
                         '|',
-                        (SELECT CONCAT(COUNT(*), ':', ${ts('MAX(o.updated_at)')}) FROM orders o JOIN order_items oi ON oi.order_id = o.id JOIN concerts c ON c.id = oi.concert_id WHERE c.organizer_user_id = ?),
+                        (SELECT CONCAT(COUNT(*), ':', COALESCE(SUM(o.total_amount), 0), ':', COALESCE(SUM(o.discount_amount), 0), ':', ${ts('MAX(o.updated_at)')}) FROM orders o JOIN order_items oi ON oi.order_id = o.id JOIN concerts c ON c.id = oi.concert_id WHERE c.organizer_user_id = ?),
                         '|',
                         (SELECT CONCAT(COUNT(*), ':', COALESCE(SUM(t.status = 'USED'), 0), ':', ${ts('MAX(t.updated_at)')}) FROM tickets t JOIN concerts c ON c.id = t.concert_id WHERE c.organizer_user_id = ?)
                     )) AS statistics`,
@@ -283,7 +292,13 @@ export class SyncRepository {
             // ---- Dominios administrativos (estrictamente validados por permiso) ----
             if (can(user, P.ordersReadAll, P.catalogsManage)) {
                 columns.push(
-                    `(SELECT CONCAT(COUNT(*), ':', COALESCE(BIT_XOR(CRC32(CONCAT_WS('|', id, code, description, status, discount_type, discount_value, min_order_amount, COALESCE(concert_id, ''), COALESCE(max_uses, ''), current_uses, ${ts('valid_from')}, ${ts('valid_until')}, ${ts('updated_at')}))), 0)) FROM promotions) AS admin_promotions`,
+                    `(SELECT CONCAT(
+                        COUNT(*), ':',
+                        COALESCE(SUM(status = 'ACTIVE' AND valid_from <= UTC_TIMESTAMP() AND valid_until >= UTC_TIMESTAMP() AND (max_uses IS NULL OR current_uses < max_uses)), 0), ':',
+                        COALESCE(SUM(status = 'ACTIVE' AND valid_until < UTC_TIMESTAMP()), 0), ':',
+                        COALESCE(SUM(max_uses IS NOT NULL AND current_uses >= max_uses), 0), ':',
+                        COALESCE(BIT_XOR(CRC32(CONCAT_WS('|', id, code, description, status, discount_type, discount_value, min_order_amount, COALESCE(concert_id, ''), COALESCE(max_uses, ''), current_uses, ${ts('valid_from')}, ${ts('valid_until')}, ${ts('updated_at')}))), 0)
+                    ) FROM promotions) AS admin_promotions`,
                 );
             }
             if (can(user, P.usersManage)) {

@@ -134,5 +134,42 @@ test('syncEngine cubre arrepentimiento, entradas admin de solo lectura y reenví
   assert.ok(adminTicketsDomains.includes('admin_users'));
   assert.ok(adminTicketsDomains.includes('tickets'));
   assert.ok(adminTicketsDomains.includes('concerts'));
+
+  const purchaseSearchDomains = domainsForPath('/purchases/me?page=1&q=cafe&status=CONFIRMED');
+  assert.ok(purchaseSearchDomains.includes('purchases'));
+  assert.ok(purchaseSearchDomains.includes('concerts'));
+  assert.ok(purchaseSearchDomains.includes('tickets'));
+
+  const statsDomains = domainsForPath('/admin/statistics?from=2026-01-01');
+  assert.ok(statsDomains.includes('statistics'));
+  assert.ok(statsDomains.includes('promotions_sig'));
+  assert.ok(statsDomains.includes('admin_promotions'));
+
+  const promoUpdateDomains = domainsForMutation('/admin/promotions/3/update');
+  assert.ok(promoUpdateDomains.includes('admin_promotions'));
+  assert.ok(promoUpdateDomains.includes('promotions_sig'));
+  assert.ok(promoUpdateDomains.includes('statistics'));
+});
+
+test('syncNow deduplica notificaciones a un mismo listener cuando cambian varios dominios juntos', async () => {
+  setSessionScope('user-D');
+  let vPromo = '1:10';
+  let vStats = '1:10';
+  setSyncFetcher(async () => ({
+    server_time: new Date().toISOString(),
+    versions: { promotions_sig: vPromo, statistics: vStats },
+  }));
+
+  let listenerHits = 0;
+  const unsub = subscribeDomains(['promotions_sig', 'statistics'], () => { listenerHits++; });
+  try {
+    await syncNow();
+    vPromo = '2:20';
+    vStats = '2:20';
+    await syncNow();
+    assert.equal(listenerHits, 1, 'Un componente suscripto a múltiples dominios solo debe notificarse una vez por tick');
+  } finally {
+    unsub();
+  }
 });
 

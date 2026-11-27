@@ -43,13 +43,6 @@ export default function StatisticsScreen({ global = false }: { global?: boolean 
       eyebrow={global ? "VENTI · ANALÍTICA DE PLATAFORMA" : "VENTI · ANALÍTICA DE ORGANIZADOR"}
       title={global ? "Estadísticas globales" : "Mis estadísticas"}
       subtitle={global ? "Actividad de VENTI" : "Ventas y asistencia de tus conciertos"}
-      actions={
-        <Button
-          title="Actualizar estadísticas"
-          secondary
-          onPress={() => void resource.reload()}
-        />
-      }
     >
       <Card>
         <View style={[styles.formRow, { alignItems: "flex-end" }]}>

@@ -81,7 +81,7 @@ export default function AccountDetailsScreen() {
                 Último inicio de sesión:{" "}
                 {profile.user.last_login_at
                   ? dateLabel(profile.user.last_login_at)
-                  : "Sin registros previos"}
+                  : "Sesión activa (sin registro histórico previo)"}
               </Copy>
               <Copy muted size="small">
                 Verificación:{" "}

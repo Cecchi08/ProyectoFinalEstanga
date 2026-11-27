@@ -460,16 +460,6 @@ export default function TicketsScreen() {
       eyebrow="VENTI · PASES DIGITALES"
       title="Tus entradas"
       subtitle="Consultá tus próximos conciertos ordenados del más cercano al más lejano y tu historial."
-      actions={
-        <Button
-          title="Actualizar entradas"
-          secondary
-          onPress={() => {
-            void upcoming.reload();
-            void history.reload();
-          }}
-        />
-      }
     >
       <WithdrawalPolicyBanner compact />
       <ActionFeedback action={action} />

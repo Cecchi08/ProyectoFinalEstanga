@@ -59,8 +59,14 @@ export function AuthProvider({ children }: PropsWithChildren) {
     }
     try {
       const { data } = await api.request<Me>("/auth/me");
-      if (request === sequence.current)
+      if (request === sequence.current) {
         setAccess({ roles: data.roles, permissions: data.permissions ?? [] });
+        setSession((prev) =>
+          prev && prev.user.id === data.user.id
+            ? { ...prev, user: { ...prev.user, ...data.user }, roles: data.roles }
+            : prev,
+        );
+      }
     } catch (e) {
       if (request === sequence.current && !silent) {
         setAccess(null);

@@ -7,7 +7,7 @@ import { createQrToken } from '../utils/qr.util.ts';
 import { evaluateTicketWithdrawal, isConcertPast } from '../utils/withdrawal.util.ts';
 import { CommerceRepository, type OrderKeyRow, type PurchaseRow, type ScanResult } from '../repositories/commerce.repository.ts';
 import type { Database, Principal, ConcertRow, TicketRow, Row } from '../types/management.types.ts';
-import { purchaseSchema, promotionValidationSchema, ticketQuerySchema, validationSchema, type PurchaseInput, type PromotionValidationInput, type PageQuery, type TicketQuery, type ValidationInput, type CreatePromotionInput, type UpdatePromotionInput, type PromotionQuery } from '../validators/commerce.schemas.ts';
+import { purchaseQuerySchema, purchaseSchema, promotionValidationSchema, ticketQuerySchema, validationSchema, type PurchaseInput, type PurchaseQuery, type PromotionValidationInput, type TicketQuery, type ValidationInput, type CreatePromotionInput, type UpdatePromotionInput, type PromotionQuery } from '../validators/commerce.schemas.ts';
 
 export const SIMULATED_PURCHASE_NOTICE = 'Pago simulado: no se cobró dinero real ni se guardaron datos de tarjeta.';
 export const SIMULATED_REFUND_NOTICE = 'Entorno con pagos simulados: la entrada fue anulada y la devolución simulada quedó registrada para seguimiento.';
@@ -214,10 +214,11 @@ export class CommerceService {
         if (original.request_hash !== requestHash) fail(409, 'IDEMPOTENCY_KEY_REUSED', 'La clave ya se usó con otra compra.');
         return { purchase: { ...required(await repo.purchase(original.id)), items: await repo.items(original.id) }, replayed: true };
     }
-    purchases(user: Principal, query: PageQuery) {
+    purchases(user: Principal, query: PurchaseQuery) {
+        const parsed = purchaseQuerySchema.parse(query);
         return this.run(false, async repo => {
             const now = await repo.now();
-            const result = await repo.purchases(user.id, query);
+            const result = await repo.purchases(user.id, parsed);
             return { ...result, data: result.data.map(row => shapePurchaseRow(row as PurchaseRow, now)) };
         });
     }
@@ -578,6 +579,18 @@ export class CommerceService {
         return this.run(true, async repo => {
             const existing = await repo.promotions.lock(id);
             if (!existing) fail(404, 'NOT_FOUND', 'Promoción no encontrada.');
+            if (input.concertId) {
+                const concert = await repo.concert(input.concertId);
+                if (!concert) fail(404, 'CONCERT_NOT_FOUND', 'El concierto asociado no existe.');
+            }
+            const finalType = input.discountType ?? existing.discount_type;
+            const finalValue = input.discountValue !== undefined ? input.discountValue : Number(existing.discount_value);
+            if (!Number.isFinite(finalValue) || finalValue <= 0) {
+                fail(422, 'INVALID_DISCOUNT', 'El valor de descuento debe ser mayor a 0.');
+            }
+            if (finalType === 'PERCENTAGE' && finalValue > 100) {
+                fail(422, 'INVALID_DISCOUNT', 'El porcentaje de descuento no puede superar el 100%.');
+            }
             if (input.maxUses !== undefined && input.maxUses !== null && input.maxUses < existing.current_uses) {
                 fail(409, 'INVALID_MAX_USES', `El límite de usos no puede ser menor a los usos actuales (${existing.current_uses}).`);
             }
