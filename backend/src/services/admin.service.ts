@@ -13,11 +13,19 @@ const SELF_SERVICE = new Set(SELF_SERVICE_ROLES);
 const REQUESTABLE = new Set(REQUESTABLE_ROLES);
 const required = <T>(value: T | undefined, message: string): T => value ?? fail(404, 'NOT_FOUND', message);
 
+interface AdminEmailMessage {
+    kind: 'suspension' | 'reactivation' | 'verification';
+    to: string;
+    reason?: string;
+    userName?: string;
+    token?: string;
+}
+
 // Servicio de administración de usuarios, auditoría, perfiles y notificaciones por correo de estado de cuenta.
 export class AdminService {
     constructor(
         private readonly db: Database,
-        private readonly mailer?: { enqueue(msg: any): void },
+        private readonly mailer?: { enqueue(msg: AdminEmailMessage): void },
         private readonly emailVerificationHours = 24,
     ) {}
     private run<T>(write: boolean, work: (repo: AdminRepository) => Promise<T>): Promise<T> {
@@ -67,9 +75,9 @@ export class AdminService {
     async resendVerification(userId: string, actor: Principal) {
         const result = await this.run(true, async repo => {
             const target = await repo.lockUser(userId) ?? fail(404, 'NOT_FOUND', 'Usuario inexistente.');
-            if (target.is_guest || !target.email) fail(422, 'USER_NOT_ELIGIBLE', 'La cuenta no tiene email registrado.');
-            if (target.status !== 'ACTIVE') fail(409, 'INVALID_STATE', 'La cuenta no está activa.');
-            if (target.email_verified_at) fail(409, 'ALREADY_VERIFIED', 'El email de esta cuenta ya fue verificado.');
+            if (target.is_guest || !target.email) return fail(422, 'USER_NOT_ELIGIBLE', 'La cuenta no tiene email registrado.');
+            if (target.status !== 'ACTIVE') return fail(409, 'INVALID_STATE', 'La cuenta no está activa.');
+            if (target.email_verified_at) return fail(409, 'ALREADY_VERIFIED', 'El email de esta cuenta ya fue verificado.');
             const authRepo = new MysqlAuthRepository(repo.connection);
             const token = randomToken();
             const ttlMs = this.emailVerificationHours * 3600000;
@@ -107,8 +115,8 @@ export class AdminService {
             await repo.audit({ actor: actor.id, action: 'USER_SUSPENDED', target: userId, entity: { type: 'USER', id: userId },
                 details: { reason, target_email: user.email, revoked_sessions: sessions } });
             const updated = await repo.user(userId);
-            const firstName = (updated as any)?.first_name || '';
-            const lastName = (updated as any)?.last_name || '';
+            const firstName = typeof updated?.first_name === 'string' ? updated.first_name : '';
+            const lastName = typeof updated?.last_name === 'string' ? updated.last_name : '';
             return { user: updated, email: user.email, name: `${firstName} ${lastName}`.trim() };
         });
 
@@ -136,8 +144,8 @@ export class AdminService {
             await repo.audit({ actor: actor.id, action: 'USER_REACTIVATED', target: userId, entity: { type: 'USER', id: userId },
                 details: { reason: reason ?? null, target_email: user.email } });
             const updated = await repo.user(userId);
-            const firstName = (updated as any)?.first_name || '';
-            const lastName = (updated as any)?.last_name || '';
+            const firstName = typeof updated?.first_name === 'string' ? updated.first_name : '';
+            const lastName = typeof updated?.last_name === 'string' ? updated.last_name : '';
             return { user: updated, email: user.email, name: `${firstName} ${lastName}`.trim() };
         });
 

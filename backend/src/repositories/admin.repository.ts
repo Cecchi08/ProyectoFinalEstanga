@@ -9,7 +9,7 @@ const page = (query: { page: number; limit: number }) => [String(query.limit), S
 const userSelect = `SELECT u.id, u.email, u.first_name, u.last_name, u.status, u.is_guest, u.email_verified_at, u.last_login_at, u.created_at,
     COALESCE((SELECT GROUP_CONCAT(r.code ORDER BY r.id) FROM user_roles ur JOIN roles r ON r.id = ur.role_id WHERE ur.user_id = u.id), '') AS roles
     FROM users u`;
-const shape = (row: Row) => ({ ...row, is_guest: Boolean(row.is_guest), roles: String(row.roles ?? '').split(',').filter(Boolean) });
+const shape = <T extends Row>(row: T): T & { is_guest: boolean; roles: string[] } => ({ ...row, is_guest: Boolean(row.is_guest), roles: String(row.roles ?? '').split(',').filter(Boolean) });
 
 export class AdminRepository {
     constructor(readonly connection: PoolConnection) {}

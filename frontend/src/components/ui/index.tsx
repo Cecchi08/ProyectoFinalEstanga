@@ -1,4 +1,4 @@
-import { createContext, memo, useContext, useEffect, useId, useMemo, useRef, useState, type PropsWithChildren, type ReactNode } from "react";
+import { createContext, memo, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type PropsWithChildren, type ReactNode } from "react";
 import {
   ActivityIndicator,
   Animated,
@@ -24,7 +24,7 @@ import { getServerNow } from "../../services/http";
 import type { Pagination } from "../../types/api";
 import { fieldError, inferRules, type Rule } from "../../utils/validation";
 import { shouldShowBackToTop } from "./scroll";
-import { colors, onNativePalette, radius, shadows, type } from "./theme";
+import { colors, onNativePalette, palettes, radius, shadows, type } from "./theme";
 import { useThemeMode } from "./themeMode";
 import { MoonIcon, SunIcon } from "./icons";
 export { colors, fonts, radius, shadows, space, type } from "./theme";
@@ -252,6 +252,7 @@ export function Page({
   actions,
   children,
 }: PropsWithChildren<{ title: string; subtitle?: string; eyebrow?: string; actions?: ReactNode }>) {
+  useThemeMode();
   const scroller = useRef<ScrollView>(null);
   const header = useRef<View>(null);
   const [showTop, setShowTop] = useState(false);
@@ -330,6 +331,7 @@ export function Card({
   flush?: boolean;
   style?: StyleProp<ViewStyle>;
 }>) {
+  useThemeMode();
   const { compact, mobile } = useBento();
   const base =
     variant === "featured"
@@ -379,6 +381,7 @@ export function SectionHeader({
   icon?: ReactNode;
   action?: ReactNode;
 }) {
+  useThemeMode();
   return (
     <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: 10, marginTop: 4 }}>
       <View style={{ gap: 2, flexShrink: 1, minWidth: 0 }}>
@@ -405,6 +408,7 @@ export function StatTile({
   hint?: string;
   featured?: boolean;
 }) {
+  useThemeMode();
   const { mobile } = useBento();
   return (
     <View
@@ -461,6 +465,21 @@ export const MusicalCover = memo(function MusicalCover({
   badge?: string;
   subBadge?: string;
 }) {
+  const { theme } = useThemeMode();
+  const pal = palettes[theme];
+  const isDark = theme === "dark";
+  const coverBg = isDark ? "#141417" : pal.surfaceAlt;
+  const coverMid = isDark ? "#1B1B20" : pal.surface;
+  const coverEnd = isDark ? "#232329" : pal.surfaceHover;
+  const gridStroke = isDark ? "#383842" : pal.borderStrong;
+  const cardFill = isDark ? "#18181C" : pal.surface;
+  const badgeBg = isDark ? "rgba(17, 17, 19, 0.90)" : "rgba(255, 255, 255, 0.92)";
+  const badgeBorder = isDark ? "#383842" : pal.borderStrong;
+  const badgeText = pal.text;
+  const subBadgeBg = isDark ? "rgba(25, 25, 29, 0.90)" : pal.accentSoft;
+  const subBadgeBorder = isDark ? "#5C4B1B" : pal.accentBorder;
+  const subBadgeText = isDark ? "#F7CE5B" : pal.accentText;
+
   const [imgFailed, setImgFailed] = useState(false);
   useEffect(() => {
     setImgFailed(false);
@@ -478,7 +497,7 @@ export const MusicalCover = memo(function MusicalCover({
         height,
         borderRadius: radius.lg,
         overflow: "hidden",
-        backgroundColor: "#141417",
+        backgroundColor: coverBg,
         borderWidth: 1,
         borderColor: colors.border,
         position: "relative",
@@ -502,7 +521,7 @@ export const MusicalCover = memo(function MusicalCover({
               left: 0,
               right: 0,
               height: 52,
-              backgroundColor: "rgba(17, 17, 19, 0.52)",
+              backgroundColor: isDark ? "rgba(17, 17, 19, 0.52)" : "rgba(22, 22, 24, 0.28)",
             }}
           />
         </>
@@ -510,28 +529,28 @@ export const MusicalCover = memo(function MusicalCover({
         <View aria-hidden style={{ width: "100%", height: "100%" }}>
           <Svg width="100%" height="100%" viewBox="0 0 400 200" preserveAspectRatio="none">
             <Defs>
-              <LinearGradient id={`bg-${seed}`} x1="0" y1="0" x2="1" y2="1">
-                <Stop offset="0%" stopColor="#141417" />
-                <Stop offset="55%" stopColor="#1B1B20" />
-                <Stop offset="100%" stopColor="#232329" />
+              <LinearGradient id={`bg-${theme}-${seed}`} x1="0" y1="0" x2="1" y2="1">
+                <Stop offset="0%" stopColor={coverBg} />
+                <Stop offset="55%" stopColor={coverMid} />
+                <Stop offset="100%" stopColor={coverEnd} />
               </LinearGradient>
-              <LinearGradient id={`glow-${seed}`} x1="0" y1="0" x2="0" y2="1">
-                <Stop offset="0%" stopColor="#F5C542" stopOpacity="0.18" />
-                <Stop offset="100%" stopColor="#F5C542" stopOpacity="0.0" />
+              <LinearGradient id={`glow-${theme}-${seed}`} x1="0" y1="0" x2="0" y2="1">
+                <Stop offset="0%" stopColor={pal.primary} stopOpacity={isDark ? "0.18" : "0.28"} />
+                <Stop offset="100%" stopColor={pal.primary} stopOpacity="0.0" />
               </LinearGradient>
             </Defs>
-            <Rect width="400" height="200" fill={`url(#bg-${seed})`} />
+            <Rect width="400" height="200" fill={`url(#bg-${theme}-${seed})`} />
             {/* Architectural grid lines */}
-            <Line x1="0" y1="50" x2="400" y2="50" stroke="#383842" strokeWidth="0.7" strokeOpacity="0.6" />
-            <Line x1="0" y1="100" x2="400" y2="100" stroke="#383842" strokeWidth="0.7" strokeOpacity="0.6" />
-            <Line x1="0" y1="150" x2="400" y2="150" stroke="#383842" strokeWidth="0.7" strokeOpacity="0.6" />
-            <Line x1="100" y1="0" x2="100" y2="200" stroke="#383842" strokeWidth="0.7" strokeOpacity="0.5" />
-            <Line x1="200" y1="0" x2="200" y2="200" stroke="#383842" strokeWidth="0.7" strokeOpacity="0.5" />
-            <Line x1="300" y1="0" x2="300" y2="200" stroke="#383842" strokeWidth="0.7" strokeOpacity="0.5" />
+            <Line x1="0" y1="50" x2="400" y2="50" stroke={gridStroke} strokeWidth="0.7" strokeOpacity={isDark ? "0.6" : "0.35"} />
+            <Line x1="0" y1="100" x2="400" y2="100" stroke={gridStroke} strokeWidth="0.7" strokeOpacity={isDark ? "0.6" : "0.35"} />
+            <Line x1="0" y1="150" x2="400" y2="150" stroke={gridStroke} strokeWidth="0.7" strokeOpacity={isDark ? "0.6" : "0.35"} />
+            <Line x1="100" y1="0" x2="100" y2="200" stroke={gridStroke} strokeWidth="0.7" strokeOpacity={isDark ? "0.5" : "0.28"} />
+            <Line x1="200" y1="0" x2="200" y2="200" stroke={gridStroke} strokeWidth="0.7" strokeOpacity={isDark ? "0.5" : "0.28"} />
+            <Line x1="300" y1="0" x2="300" y2="200" stroke={gridStroke} strokeWidth="0.7" strokeOpacity={isDark ? "0.5" : "0.28"} />
             {kind === "concert" && (
               <>
-                <Path d="M 80 0 L 10 200 L 170 200 Z" fill={`url(#glow-${seed})`} />
-                <Path d="M 310 0 L 220 200 L 390 200 Z" fill={`url(#glow-${seed})`} />
+                <Path d="M 80 0 L 10 200 L 170 200 Z" fill={`url(#glow-${theme}-${seed})`} />
+                <Path d="M 310 0 L 220 200 L 390 200 Z" fill={`url(#glow-${theme}-${seed})`} />
                 {bars.map((barHeight, i) => (
                   <Rect
                     key={i}
@@ -540,7 +559,7 @@ export const MusicalCover = memo(function MusicalCover({
                     width={10}
                     height={barHeight}
                     rx={3}
-                    fill={i % 6 === 0 ? "#D9383A" : i % 3 === 0 ? "#F5C542" : "#383842"}
+                    fill={i % 6 === 0 ? pal.danger : i % 3 === 0 ? pal.primary : gridStroke}
                     opacity={0.85}
                   />
                 ))}
@@ -548,18 +567,18 @@ export const MusicalCover = memo(function MusicalCover({
             )}
             {kind === "venue" && (
               <>
-                <Rect x="44" y="34" width="312" height="132" rx="14" stroke="#383842" strokeWidth="1.5" fill="#18181C" fillOpacity="0.7" />
-                <Rect x="74" y="54" width="110" height="92" rx="8" stroke="#F5C542" strokeWidth="1.5" fill="#F5C542" fillOpacity="0.14" />
-                <Circle cx="268" cy="100" r="38" stroke="#F5C542" strokeWidth="1.5" fill="#F5C542" fillOpacity="0.1" />
-                <Circle cx="268" cy="100" r="16" stroke="#D9383A" strokeWidth="1.5" fill="none" />
+                <Rect x="44" y="34" width="312" height="132" rx="14" stroke={gridStroke} strokeWidth="1.5" fill={cardFill} fillOpacity="0.7" />
+                <Rect x="74" y="54" width="110" height="92" rx="8" stroke={pal.accent} strokeWidth="1.5" fill={pal.primary} fillOpacity="0.16" />
+                <Circle cx="268" cy="100" r="38" stroke={pal.accent} strokeWidth="1.5" fill={pal.primary} fillOpacity="0.12" />
+                <Circle cx="268" cy="100" r="16" stroke={pal.danger} strokeWidth="1.5" fill="none" />
               </>
             )}
             {kind === "artist" && (
               <>
-                <Circle cx="200" cy="100" r="72" stroke="#383842" strokeWidth="1.5" fill="#18181B" fillOpacity="0.7" />
-                <Circle cx="200" cy="100" r="50" stroke="#F5C542" strokeWidth="1.5" fill="none" />
-                <Circle cx="200" cy="100" r="28" stroke="#F7CE5B" strokeWidth="1.5" fill="#F5C542" fillOpacity="0.18" />
-                <Circle cx="200" cy="100" r="7" fill="#D9383A" />
+                <Circle cx="200" cy="100" r="72" stroke={gridStroke} strokeWidth="1.5" fill={cardFill} fillOpacity="0.7" />
+                <Circle cx="200" cy="100" r="50" stroke={pal.accent} strokeWidth="1.5" fill="none" />
+                <Circle cx="200" cy="100" r="28" stroke={pal.accentText} strokeWidth="1.5" fill={pal.primary} fillOpacity="0.18" />
+                <Circle cx="200" cy="100" r="7" fill={pal.danger} />
               </>
             )}
             {kind === "service" && (
@@ -572,7 +591,7 @@ export const MusicalCover = memo(function MusicalCover({
                     width={12}
                     height={120}
                     rx={6}
-                    fill="#232329"
+                    fill={coverEnd}
                   />
                 ))}
                 {bars.slice(0, 12).map((barHeight, i) => (
@@ -581,7 +600,7 @@ export const MusicalCover = memo(function MusicalCover({
                     cx={58 + i * 26}
                     cy={60 + (barHeight % 75)}
                     r={6}
-                    fill={i % 4 === 0 ? "#D9383A" : "#F5C542"}
+                    fill={i % 4 === 0 ? pal.danger : pal.primary}
                   />
                 ))}
               </>
@@ -612,15 +631,15 @@ export const MusicalCover = memo(function MusicalCover({
                 paddingHorizontal: 10,
                 paddingVertical: 4,
                 borderRadius: radius.pill,
-                backgroundColor: "rgba(17, 17, 19, 0.90)",
+                backgroundColor: badgeBg,
                 borderWidth: 1,
-                borderColor: "#383842",
+                borderColor: badgeBorder,
               }}
             >
               <Text
                 numberOfLines={1}
                 ellipsizeMode="tail"
-                style={{ color: "#F5F5F2", fontSize: 12, lineHeight: 16, fontWeight: "700", letterSpacing: 0.8, textTransform: "uppercase", flexShrink: 1 }}
+                style={{ color: badgeText, fontSize: 12, lineHeight: 16, fontWeight: "700", letterSpacing: 0.8, textTransform: "uppercase", flexShrink: 1 }}
               >
                 {badge}
               </Text>
@@ -634,15 +653,15 @@ export const MusicalCover = memo(function MusicalCover({
                 paddingHorizontal: 10,
                 paddingVertical: 4,
                 borderRadius: radius.pill,
-                backgroundColor: "rgba(25, 25, 29, 0.90)",
+                backgroundColor: subBadgeBg,
                 borderWidth: 1,
-                borderColor: "#5C4B1B",
+                borderColor: subBadgeBorder,
               }}
             >
               <Text
                 numberOfLines={1}
                 ellipsizeMode="tail"
-                style={{ color: "#F7CE5B", fontSize: 12, lineHeight: 16, fontWeight: "700", letterSpacing: 0.6, flexShrink: 1 }}
+                style={{ color: subBadgeText, fontSize: 12, lineHeight: 16, fontWeight: "700", letterSpacing: 0.6, flexShrink: 1 }}
               >
                 {subBadge}
               </Text>
@@ -670,6 +689,7 @@ export function Copy({
   color?: string;
   style?: StyleProp<TextStyle>;
 }>) {
+  useThemeMode();
   return (
     <Text
       style={[
@@ -701,6 +721,7 @@ export function Button({
   danger?: boolean;
   positive?: boolean;
 }) {
+  useThemeMode();
   const [hovered, setHovered] = useState(false);
   const [focused, setFocused] = useState(false);
   const active = hovered && !disabled;
@@ -920,6 +941,7 @@ export function Field({
   action,
   ...props
 }: TextInputProps & { label: string; required?: boolean; rules?: Rule[]; error?: string; action?: ReactNode }) {
+  useThemeMode();
   const form = useContext(FormContext);
   const id = useId();
   const [focused, setFocused] = useState(false);
@@ -1030,6 +1052,7 @@ export function Notice({
   error?: boolean;
   tone?: Tone;
 }) {
+  useThemeMode();
   if (!message) return null;
   const { color, border, text, soft, glyphColor, glyph } = tones()[error ? "error" : (tone ?? "success")];
   return (
@@ -1136,6 +1159,7 @@ export function SegmentedTabs<T extends string>({
   value: T;
   onChange(id: T): void;
 }) {
+  useThemeMode();
   const { mobile } = useBento();
   return (
     <View
@@ -1233,6 +1257,7 @@ export function ResourceState({
   retry(): void;
   skeleton?: "card" | "list" | "table" | boolean;
 }) {
+  useThemeMode();
   if (loading) {
     if (skeleton === "card" || skeleton === true) {
       return (
@@ -1356,6 +1381,7 @@ export function Pager({
   pagination?: Pagination;
   onPage(page: number): void;
 }) {
+  useThemeMode();
   if (!pagination || pagination.total_pages < 2) return null;
   return (
     <View
@@ -1396,7 +1422,7 @@ export function useAction() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
-  async function run(action: () => Promise<void>) {
+  const run = useCallback(async (action: () => Promise<void>) => {
     if (lock.current) return;
     lock.current = true;
     setBusy(true);
@@ -1412,7 +1438,7 @@ export function useAction() {
       lock.current = false;
       setBusy(false);
     }
-  }
+  }, []);
   return { busy, error, message, setMessage, run };
 }
 
@@ -1524,6 +1550,7 @@ export function QuantityStepper({
   disabled?: boolean;
   onChange(next: number): void;
 }) {
+  useThemeMode();
   const canDecrease = !disabled && value > min;
   const canIncrease = !disabled && value < max;
   return (
@@ -1634,6 +1661,7 @@ export function HoldIndicator({
   active?: boolean;
   onExpire?: () => void;
 }) {
+  useThemeMode();
   const [nowMs, setNowMs] = useState(() => getServerNow());
   const notifiedExpire = useRef(false);
   const expireRef = useRef(onExpire);
@@ -1699,6 +1727,7 @@ export function ConfirmModal({
   onConfirm?: () => void;
   onClose: () => void;
 }>) {
+  useThemeMode();
   if (!visible) return null;
   return (
     <Modal

@@ -24,6 +24,7 @@ import {
   type Role,
 } from "../../types/api";
 import { colors, Copy, fonts, Page, radius, ResourceState, shadows, ThemeToggle } from "../ui";
+import { useThemeMode } from "../ui/themeMode";
 import { ArrowBackIcon, BellIcon, CartIcon, RouteIcon } from "../ui/icons";
 import { VentiIsotype } from "../ui/logo";
 
@@ -145,6 +146,7 @@ export { linksForRole, mobileBottomTabs };
 
 // Contenedor principal de la aplicación Venti con navegación lateral única y botón flotante.
 export default function Shell() {
+  useThemeMode();
   const auth = useAuth();
   const { width } = useWindowDimensions();
   const path = usePathname();
@@ -172,10 +174,11 @@ export default function Shell() {
     return () => sub.remove();
   }, [drawerOpen]);
 
-  // Detección de permisos para el rol de staff en conciertos asignados.
+  // Detección de permisos para el rol contextual de staff en conciertos asignados.
+  // Se mantiene suscripto para que una revocación en vivo actualice de inmediato la navegación.
   const validator = auth.can("tickets.validate", "tickets.validate_all");
   const assignments = useResource<Concert[]>(
-    auth.user && !auth.accessLoading && !validator ? "/staff/assignments?limit=1" : null,
+    auth.user && !auth.accessLoading ? "/staff/assignments?limit=1" : null,
   );
   const staff = validator || Boolean(assignments.result?.pagination?.total);
 

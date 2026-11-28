@@ -3,6 +3,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type PropsWithChildren,
@@ -11,6 +12,7 @@ import { api } from "../services/api";
 import { setSessionScope, subscribeDomains } from "../services/syncEngine";
 import type { Access, Me, Permission, Role, Session, User } from "../types/api";
 import { can as allows, resolveActiveRole } from "../types/api";
+
 interface Auth {
   user: User | null;
   roles: Role[];
@@ -25,14 +27,24 @@ interface Auth {
   accessError: string;
   can(...codes: Permission[]): boolean;
   reloadAccess(): Promise<void>;
-  // Reemplaza los perfiles y permisos conocidos con la respuesta directa de una escritura
-  // (POST /me/profiles devuelve el acceso reconstruido).
-  applyAccess: (access: Access) => void;
+  /**
+   * Reemplaza los perfiles y permisos conocidos con la respuesta directa de una escritura
+   * (`POST /me/profiles`), permitiendo activar opcionalmente el nuevo rol de manera atómica
+   * sin depender de closures del render anterior.
+   */
+  applyAccess: (access: Access, nextActiveRole?: Role) => void;
   login(email: string, password: string): Promise<void>;
   accept(session: Session): Promise<void>;
   logout(): Promise<void>;
 }
+
 const Context = createContext<Auth | null>(null);
+
+/**
+ * Proveedor global de autenticación, perfiles y permisos vigentes en Venti.
+ * Sincroniza automáticamente cambios remotos de roles o asignaciones contextuales (`concert_staff`)
+ * mediante suscripción a los dominios `me` y `staff` y ante respuestas `403`.
+ */
 export function AuthProvider({ children }: PropsWithChildren) {
   const [session, setSession] = useState<Session | null>(null);
   const [loading, setLoading] = useState(true);
@@ -43,9 +55,27 @@ export function AuthProvider({ children }: PropsWithChildren) {
   const [preferredRole, setPreferredRole] = useState<Role | null>(null);
   const sequence = useRef(0);
   const userId = session?.user.id ?? null;
+
+  const roles = useMemo(
+    () => access?.roles ?? session?.roles ?? [],
+    [access?.roles, session?.roles],
+  );
+  // Referencia síncrona de roles para evitar closures obsoletos cuando `applyAccess` y `setActiveRole`
+  // se invocan dentro del mismo ciclo de ejecución.
+  const rolesRef = useRef<Role[]>(roles);
+  rolesRef.current = roles;
+
+  const permissions = useMemo(
+    () => access?.permissions ?? [],
+    [access?.permissions],
+  );
+  const activeRole: Role = useMemo(
+    () => resolveActiveRole(roles, preferredRole),
+    [roles, preferredRole],
+  );
+
   // silent: refresca permisos en segundo plano sin desmontar pantallas protegidas; si falla conserva los actuales.
   const loadAccess = useCallback(async (silent = false) => {
-    // Una recarga silenciosa no pisa una visible en curso; ambas dejan de aplicarse si cambia el usuario.
     const request = silent ? sequence.current : ++sequence.current;
     if (!userId) {
       setAccess(null);
@@ -60,7 +90,9 @@ export function AuthProvider({ children }: PropsWithChildren) {
     try {
       const { data } = await api.request<Me>("/auth/me");
       if (request === sequence.current) {
-        setAccess({ roles: data.roles, permissions: data.permissions ?? [] });
+        const nextAccess = { roles: data.roles, permissions: data.permissions ?? [] };
+        rolesRef.current = nextAccess.roles;
+        setAccess(nextAccess);
         setSession((prev) =>
           prev && prev.user.id === data.user.id
             ? { ...prev, user: { ...prev.user, ...data.user }, roles: data.roles }
@@ -80,6 +112,7 @@ export function AuthProvider({ children }: PropsWithChildren) {
       if (request === sequence.current && !silent) setAccessLoading(false);
     }
   }, [userId]);
+
   useEffect(() => {
     api.onSession = (nextSession) => {
       setSessionScope(nextSession?.user.id ?? null);
@@ -97,6 +130,7 @@ export function AuthProvider({ children }: PropsWithChildren) {
       api.onSession = () => { };
     };
   }, []);
+
   useEffect(() => {
     setPreferredRole(null);
     void loadAccess();
@@ -104,75 +138,108 @@ export function AuthProvider({ children }: PropsWithChildren) {
       sequence.current++;
     };
   }, [loadAccess]);
-  // Sincroniza roles, permisos y estado de cuenta desde el motor central (y ante 403)
-  // sin crear intervalos duplicados por componente.
+
+  // Sincroniza roles, permisos y asignaciones contextuales de staff desde el motor central (y ante 403).
   const lastReload = useRef(0);
   useEffect(() => {
     if (!userId) return;
-    const refresh = () => {
-      if (Date.now() - lastReload.current < 2000) return;
+    const refresh = (force = false) => {
+      if (!force && Date.now() - lastReload.current < 1500) return;
       lastReload.current = Date.now();
       void loadAccess(true);
     };
-    api.onForbidden = refresh;
-    const unsubMe = subscribeDomains(["me"], refresh);
+    api.onForbidden = () => refresh(false);
+    const unsubMe = subscribeDomains(["me", "staff"], () => refresh(true));
     return () => {
       api.onForbidden = () => { };
       unsubMe();
     };
   }, [userId, loadAccess]);
-  const roles = access?.roles ?? session?.roles ?? [];
-  const activeRole: Role = resolveActiveRole(roles, preferredRole);
-  const permissions = access?.permissions ?? [];
+
+  const setActiveRole = useCallback((nextRole: Role) => {
+    if (rolesRef.current.includes(nextRole)) {
+      setPreferredRole(nextRole);
+    }
+  }, []);
+
+  const can = useCallback(
+    (...codes: Permission[]) => allows(permissions, codes),
+    [permissions],
+  );
+
+  const reloadAccess = useCallback(() => loadAccess(), [loadAccess]);
+
+  const applyAccess = useCallback((next: Access, nextActiveRole?: Role) => {
+    sequence.current++;
+    rolesRef.current = next.roles;
+    setAccess({ roles: next.roles, permissions: next.permissions ?? [] });
+    if (nextActiveRole && next.roles.includes(nextActiveRole)) {
+      setPreferredRole(nextActiveRole);
+    }
+    setAccessError("");
+    setAccessLoading(false);
+  }, []);
+
+  const login = useCallback(async (email: string, password: string) => {
+    const result = await api.request<Session>("/auth/login", {
+      method: "POST",
+      body: { email, password },
+      auth: false,
+    });
+    await api.accept(result.data);
+    setError("");
+  }, []);
+
+  const accept = useCallback((nextSession: Session) => api.accept(nextSession), []);
+  const logout = useCallback(async () => {
+    await api.logout();
+  }, []);
+
+  const value = useMemo<Auth>(
+    () => ({
+      user: session?.user ?? null,
+      roles,
+      activeRole,
+      setActiveRole,
+      permissions,
+      loading,
+      error,
+      accessLoading,
+      accessError,
+      can,
+      reloadAccess,
+      applyAccess,
+      login,
+      accept,
+      logout,
+    }),
+    [
+      session?.user,
+      roles,
+      activeRole,
+      setActiveRole,
+      permissions,
+      loading,
+      error,
+      accessLoading,
+      accessError,
+      can,
+      reloadAccess,
+      applyAccess,
+      login,
+      accept,
+      logout,
+    ],
+  );
+
   return (
-    <Context.Provider
-      value={{
-        user: session?.user ?? null,
-        // /auth/me is authoritative: a profile granted after login shows up on the next load.
-        roles,
-        activeRole,
-        setActiveRole: (nextRole) => {
-          if (roles.includes(nextRole)) {
-            setPreferredRole(nextRole);
-          }
-        },
-        permissions,
-        loading,
-        error,
-        accessLoading,
-        accessError,
-        // Evalúa si el usuario posee alguno de los códigos de permiso indicados.
-        can: (...codes) => allows(permissions, codes),
-        reloadAccess: () => loadAccess(),
-        // Actualiza roles y permisos en memoria tras una escritura sin reconsultar /auth/me.
-        applyAccess: (next) => {
-          sequence.current++;
-          setAccess({ roles: next.roles, permissions: next.permissions ?? [] });
-          setAccessError("");
-          setAccessLoading(false);
-        },
-        // Autentica con email/contraseña y persiste la sesión devuelta por el backend.
-        login: async (email, password) => {
-          const result = await api.request<Session>("/auth/login", {
-            method: "POST",
-            body: { email, password },
-            auth: false,
-          });
-          await api.accept(result.data);
-          setError("");
-        },
-        // Acepta una sesión ya emitida (por ejemplo, tras OAuth o registro).
-        accept: (session) => api.accept(session),
-        // Revoca y elimina la sesión local (no hay cachés globales de datos en memoria).
-        logout: async () => {
-          await api.logout();
-        },
-      }}
-    >
+    <Context.Provider value={value}>
       {children}
     </Context.Provider>
   );
 }
+
+/** Devuelve el contexto de autenticación actual; lanza error si se usa fuera de AuthProvider. */
 export function useAuth() {
   const value = useContext(Context);
   if (!value) throw new Error("AuthProvider requerido");

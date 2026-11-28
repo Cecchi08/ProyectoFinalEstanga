@@ -5,7 +5,7 @@ export default function NotFound() {
     <Page title="Página no encontrada">
       <Card>
         <Copy muted>La ruta que buscás no existe o fue movida.</Copy>
-        <Link href="/discover" style={{ color: colors.accentText, fontWeight: "700" }}>
+        <Link href="/cartelera" style={{ color: colors.accentText, fontWeight: "700" }}>
           Volver a VENTI
         </Link>
       </Card>

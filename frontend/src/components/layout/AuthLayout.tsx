@@ -3,10 +3,12 @@ import { Slot, router, usePathname } from "expo-router";
 import { Pressable, Text, View } from "react-native";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import { colors, radius, shadows, ThemeToggle } from "../ui";
+import { useThemeMode } from "../ui/themeMode";
 import { ArrowBackIcon } from "../ui/icons";
 import { VentiLogo } from "../ui/logo";
 
 export default function AuthLayout() {
+  useThemeMode();
   const path = usePathname();
   const insets = useSafeAreaInsets();
   // Mostrar botón volver flotante en pantallas secundarias de autenticación

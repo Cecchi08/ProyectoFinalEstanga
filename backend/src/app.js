@@ -71,12 +71,13 @@ export function createApp({ env, database, mailer, oauthClient }) {
     app.use(express.json({ limit: '16kb', strict: true }));
     const tokens = new AccessTokens(env);
     const auth = new AuthService(database, env, tokens, mailer);
-    const oauth = new OAuthService(env, auth, oauthClient ?? new HttpOAuthProviderClient(env));
+    const oauth = new OAuthService(env, auth, oauthClient ?? new HttpOAuthProviderClient(env), database);
     const gate = authenticate(tokens, auth);
-    const authRouter = authRoutes(new AuthController(auth), new OAuthController(oauth, env), gate, env);
+    const authRouter = authRoutes(new AuthController(auth), new OAuthController(oauth, env), gate, env, database);
+    const allowMemoryFallback = env?.NODE_ENV !== 'production' || String(env?.ALLOW_INMEMORY_SECURITY_FALLBACK ?? '').toLowerCase() === 'true';
     const routers = [
         managementRoutes(database, gate),
-        commerceRoutes(database, gate),
+        commerceRoutes(database, gate, allowMemoryFallback),
         participationRoutes(database, gate),
         recommendationsRoutes(database, gate),
         notificationsRoutes(database, gate),

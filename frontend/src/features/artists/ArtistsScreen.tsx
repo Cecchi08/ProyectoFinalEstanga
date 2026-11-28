@@ -484,6 +484,7 @@ function ArtistEditor({
         artist ? `/artists/${artist.id}/update` : "/artists/create",
         { method: "POST", body },
       );
+      dirtyArtist.current = false;
       await done(data.id);
     });
   return (
@@ -512,14 +513,20 @@ function ArtistEditor({
             label="Ciudad"
             path="/cities"
             values={city}
-            onChange={setCity}
+            onChange={(next) => {
+              dirtyArtist.current = true;
+              setCity(next);
+            }}
           />
           <Select
             label="Género musical"
             path="/genres"
             multiple
             values={genres}
-            onChange={setGenres}
+            onChange={(next) => {
+              dirtyArtist.current = true;
+              setGenres(next);
+            }}
           />
         </View>
         <View style={styles.row}>

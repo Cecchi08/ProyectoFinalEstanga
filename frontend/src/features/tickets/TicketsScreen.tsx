@@ -162,6 +162,7 @@ function TicketPassCard({
 
   const badgeColors =
     badge.tone === "success"
+
       ? { bg: colors.successSoft, border: colors.successBorder, text: colors.successText, dot: colors.success }
       : badge.tone === "danger"
         ? { bg: colors.dangerSoft, border: colors.dangerBorder, text: colors.dangerText, dot: colors.danger }
@@ -430,7 +431,7 @@ export default function TicketsScreen() {
       setWithdrawTarget(null);
       setRefundNotice(
         data.notice ??
-          "Arrepentimiento procesado. La entrada y su código QR fueron anulados.",
+        "Arrepentimiento procesado. La entrada y su código QR fueron anulados.",
       );
       action.setMessage(`Arrepentimiento procesado para la entrada #${target.id}.`);
       await Promise.all([reloadUpcoming({ silent: true }), reloadHistory({ silent: true })]);
@@ -588,7 +589,7 @@ export function TicketDetail() {
       setWithdrawTarget(null);
       setNotice(
         data.notice ??
-          "Arrepentimiento procesado. La entrada y su código QR fueron anulados.",
+        "Arrepentimiento procesado. La entrada y su código QR fueron anulados.",
       );
       action.setMessage("Arrepentimiento procesado correctamente.");
       await resource.reload({ silent: true });

@@ -45,10 +45,10 @@ test('loadEnv acepta FACEBOOK_CONFIG_ID válido y rechaza valores inválidos sin
   );
 });
 
-test('Facebook Login for Business: envía config_id, omite scope y conserva redirect_uri, state y auth_type', () => {
+test('Facebook Login for Business: envía config_id, omite scope y conserva redirect_uri, state y auth_type', async () => {
   const env = loadEnv(baseEnv({ FACEBOOK_CONFIG_ID: '987654321098765' }));
   const service = new OAuthService(env, {}, {});
-  const { url, browser } = service.start('facebook', 'web');
+  const { url, browser } = await service.start('facebook', 'web');
   assert.ok(browser);
 
   const parsed = new URL(url);
@@ -63,14 +63,14 @@ test('Facebook Login for Business: envía config_id, omite scope y conserva redi
   assert.equal(parsed.searchParams.has('code_challenge'), false);
 });
 
-test('Facebook Login estándar (sin FACEBOOK_CONFIG_ID): conserva scope=email,public_profile y no envía config_id', () => {
+test('Facebook Login estándar (sin FACEBOOK_CONFIG_ID): conserva scope=email,public_profile y no envía config_id', async () => {
   const env = loadEnv(baseEnv({ FACEBOOK_CONFIG_ID: '' }));
   const cfg = oauthConfig(env, 'facebook');
   assert.equal(cfg.scope, 'email,public_profile');
   assert.equal(cfg.configId, undefined);
 
   const service = new OAuthService(env, {}, {});
-  const { url } = service.start('facebook', 'web');
+  const { url } = await service.start('facebook', 'web');
   const parsed = new URL(url);
   assert.equal(parsed.searchParams.get('scope'), 'email,public_profile');
   assert.equal(parsed.searchParams.has('config_id'), false);
@@ -98,7 +98,7 @@ test('Validación de state, CSRF browser cookie, intercambio de code y obtenció
     oauthSession: async (userId) => ({ userId, accessToken: 'jwt' }),
   };
   const service = new OAuthService(env, fakeAuth, client);
-  const { url, browser } = service.start('facebook', 'web');
+  const { url, browser } = await service.start('facebook', 'web');
   const state = new URL(url).searchParams.get('state');
 
   // CSRF: browser inválido debe fallar con OAUTH_STATE_INVALID
@@ -108,7 +108,7 @@ test('Validación de state, CSRF browser cookie, intercambio de code y obtenció
   );
 
   // Nuevo flujo válido
-  const flow2 = service.start('facebook', 'web');
+  const flow2 = await service.start('facebook', 'web');
   const state2 = new URL(flow2.url).searchParams.get('state');
   const result = await service.callback('facebook', state2, flow2.browser, 'auth-code-2');
   assert.deepEqual(result, { session: { userId: 42, accessToken: 'jwt' } });
@@ -162,17 +162,17 @@ test('Manejo seguro de errores de Meta en callback y en token exchange', async (
   );
 });
 
-test('Google y GitHub no sufren regresiones en URL de autorización', () => {
+test('Google y GitHub no sufren regresiones en URL de autorización', async () => {
   const env = loadEnv(baseEnv({ FACEBOOK_CONFIG_ID: '987654321098765' }));
   const service = new OAuthService(env, {}, {});
 
-  const googleUrl = new URL(service.start('google', 'web').url);
+  const googleUrl = new URL((await service.start('google', 'web')).url);
   assert.equal(googleUrl.searchParams.get('scope'), 'openid email profile');
   assert.equal(googleUrl.searchParams.get('prompt'), 'select_account');
   assert.equal(googleUrl.searchParams.get('code_challenge_method'), 'S256');
   assert.equal(googleUrl.searchParams.has('config_id'), false);
 
-  const githubUrl = new URL(service.start('github', 'web').url);
+  const githubUrl = new URL((await service.start('github', 'web')).url);
   assert.equal(githubUrl.searchParams.get('scope'), 'read:user user:email');
   assert.equal(githubUrl.searchParams.get('code_challenge_method'), 'S256');
   assert.equal(githubUrl.searchParams.has('config_id'), false);
@@ -184,10 +184,10 @@ test('db.config.js conserva la configuración de conexión MySQL sin alteracione
   assert.ok(dbConfigSrc.includes('export function databaseConfig'));
 });
 
-test('OAuthController usa sameSite=none, secure=true, httpOnly=true solo en producción y conserva el nombre de cookie para todos los proveedores', async () => {
+test('OAuthController usa sameSite=none, secure=true, httpOnly=true solo en producción y conserva cookies por proveedor', async () => {
   const prodCtrl = new OAuthController(
-    { start: () => ({ url: 'https://example.com/auth', browser: 'browser-tok' }), callback: async () => ({ redirect: 'https://app.example.com/cb' }) },
-    { NODE_ENV: 'production' },
+    { start: async () => ({ url: 'https://example.com/auth', browser: 'browser-tok', signedFlow: null }), callback: async () => ({ redirect: 'https://app.example.com/cb' }) },
+    { NODE_ENV: 'production', WEB_OAUTH_REDIRECT_URL: 'http://localhost:8081/oauth-callback', APP_DEEP_LINK: 'venti://oauth-callback' },
   );
   assert.deepEqual(prodCtrl.cookie, {
     httpOnly: true,
@@ -214,14 +214,14 @@ test('OAuthController usa sameSite=none, secure=true, httpOnly=true solo en prod
       clearCookie: (name, opts) => clearedCookies.push({ name, opts }),
       redirect: () => {},
     };
-    prodCtrl.start({ params: { provider }, query: { mode: 'web' } }, res);
+    await prodCtrl.start({ params: { provider }, query: { mode: 'web' } }, res);
     assert.equal(setCookies[0].name, `venti_oauth_${provider}`);
     assert.equal(setCookies[0].opts.sameSite, 'none');
     assert.equal(setCookies[0].opts.secure, true);
     assert.equal(setCookies[0].opts.httpOnly, true);
 
     await prodCtrl.callback(
-      { params: { provider }, query: { state: 'a'.repeat(64), code: 'c1' }, headers: { cookie: `venti_oauth_${provider}=browser-tok` } },
+      { method: 'GET', params: { provider }, query: { state: 'a'.repeat(64), code: 'c1' }, headers: { cookie: `venti_oauth_${provider}=browser-tok; venti_oauth_mode_${provider}=web` } },
       res,
     );
     assert.equal(clearedCookies[0].name, `venti_oauth_${provider}`);
@@ -230,49 +230,120 @@ test('OAuthController usa sameSite=none, secure=true, httpOnly=true solo en prod
   }
 });
 
-test('AuthService vincula automáticamente cuentas existentes por email para Facebook, Google y GitHub sin OAUTH_LINK_REQUIRED', async () => {
+test('AuthService bloquea auto-vinculación cuando el email no está verificado y vincula solo cuando proveedor y cuenta están verificados', async () => {
   const env = loadEnv(baseEnv({ FACEBOOK_CONFIG_ID: '987654321098765' }));
-  for (const [provider, emailVerified] of [['facebook', false], ['github', false], ['google', true]]) {
+
+  // 1. Proveedor NO verificó el email (Facebook / GitHub primario sin verificar) sobre cuenta existente -> OAUTH_LINK_REQUIRED
+  for (const provider of ['facebook', 'github']) {
+    let markedVerified = false;
     const linked = [];
     const existingUser = {
-      id: 77,
+      id: '77',
       email: 'usuario@example.com',
       first_name: 'Ana',
       last_name: 'Pérez',
       is_active: true,
-      email_verified_at: null,
-      token_version: 0,
+      email_verified_at: new Date(),
     };
     const fakeRepo = {
       oauthUser: async () => null,
       findUserByEmail: async () => existingUser,
       findUserById: async () => existingUser,
-      markVerified: async (id) => { existingUser.email_verified_at = new Date(); assert.equal(id, 77); },
+      markVerified: async () => { markedVerified = true; },
       invalidateUserTokens: async () => {},
       linkOAuth: async (userId, prov, subject) => { linked.push({ userId, prov, subject }); },
       access: async () => ({ roles: ['COMPRADOR'], permissions: ['tickets.purchase'] }),
       roles: async () => ['COMPRADOR'],
       insertToken: async () => {},
+      recordLogin: async () => new Date(),
     };
     const fakeDb = { transaction: async (fn) => fn(fakeRepo), read: async (fn) => fn(fakeRepo) };
-    const fakeJwt = { sign: () => 'fake-jwt-access-token', expiresIn: 900 };
-    const authService = new AuthService(fakeDb, env, fakeJwt, { enqueue: () => {} });
+    const authService = new AuthService(fakeDb, env, { sign: () => 'jwt', expiresIn: 900 }, { enqueue: () => {} });
 
+    await assert.rejects(
+      () => authService.oauthIdentity({
+        provider,
+        subject: `${provider}-sub-77`,
+        email: 'usuario@example.com',
+        emailVerified: false,
+        firstName: 'Ana',
+        lastName: 'Pérez',
+      }),
+      (err) => err?.code === 'OAUTH_LINK_REQUIRED',
+    );
+    assert.equal(markedVerified, false);
+    assert.equal(linked.length, 0);
+  }
+
+  // 2. Cuenta local SIN verificar + proveedor SÍ verificó -> rechaza auto-vinculación (anti-takeover de cuenta local pendiente)
+  {
+    const existingUnverified = {
+      id: '78',
+      email: 'pendiente@example.com',
+      first_name: 'Ana',
+      last_name: 'Pérez',
+      is_active: true,
+      email_verified_at: null,
+    };
+    const fakeRepo = {
+      oauthUser: async () => null,
+      findUserByEmail: async () => existingUnverified,
+      findUserById: async () => existingUnverified,
+      markVerified: async () => { throw new Error('No debe ejecutarse markVerified'); },
+      linkOAuth: async () => { throw new Error('No debe vincular'); },
+    };
+    const fakeDb = { transaction: async (fn) => fn(fakeRepo), read: async (fn) => fn(fakeRepo) };
+    const authService = new AuthService(fakeDb, env, { sign: () => 'jwt', expiresIn: 900 }, { enqueue: () => {} });
+    await assert.rejects(
+      () => authService.oauthIdentity({
+        provider: 'google',
+        subject: 'google-sub-78',
+        email: 'pendiente@example.com',
+        emailVerified: true,
+        firstName: 'Ana',
+        lastName: 'Pérez',
+      }),
+      (err) => err?.code === 'OAUTH_LINK_REQUIRED',
+    );
+  }
+
+  // 3. Cuenta local verificada Y proveedor verificado -> vincula de manera segura y emite sesión
+  {
+    const linked = [];
+    const verifiedUser = {
+      id: '79',
+      email: 'legitima@example.com',
+      first_name: 'Ana',
+      last_name: 'Pérez',
+      is_active: true,
+      email_verified_at: new Date(),
+    };
+    const fakeRepo = {
+      oauthUser: async () => null,
+      findUserByEmail: async () => verifiedUser,
+      findUserById: async () => verifiedUser,
+      markVerified: async () => {},
+      invalidateUserTokens: async () => {},
+      linkOAuth: async (userId, prov, subject) => { linked.push({ userId, prov, subject }); },
+      access: async () => ({ roles: ['COMPRADOR'], permissions: ['tickets.purchase'] }),
+      roles: async () => ['COMPRADOR'],
+      insertToken: async () => {},
+      recordLogin: async () => new Date(),
+    };
+    const fakeDb = { transaction: async (fn) => fn(fakeRepo), read: async (fn) => fn(fakeRepo) };
+    const authService = new AuthService(fakeDb, env, { sign: () => 'fake-jwt-access-token', expiresIn: 900 }, { enqueue: () => {} });
     const userId = await authService.oauthIdentity({
-      provider,
-      subject: `${provider}-sub-77`,
-      email: 'usuario@example.com',
-      emailVerified,
+      provider: 'google',
+      subject: 'google-sub-79',
+      email: 'legitima@example.com',
+      emailVerified: true,
       firstName: 'Ana',
       lastName: 'Pérez',
     });
-    assert.equal(userId, 77);
-    assert.deepEqual(linked, [{ userId: 77, prov: provider, subject: `${provider}-sub-77` }]);
-
+    assert.equal(userId, '79');
+    assert.deepEqual(linked, [{ userId: '79', prov: 'google', subject: 'google-sub-79' }]);
     const session = await authService.oauthSession(userId);
     assert.equal(session.accessToken, 'fake-jwt-access-token');
     assert.ok(session.refreshToken);
-    assert.equal(session.user.id, 77);
   }
 });
-

@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Image, View } from "react-native";
 import { router, useLocalSearchParams } from "expo-router";
 import { useAuth } from "../../contexts/AuthContext";
+import { useDebouncedValue } from "../../hooks/useDebouncedValue";
 import { useResource } from "../../hooks/useResource";
 import { api } from "../../services/api";
 import { query } from "../../services/http";
@@ -116,10 +117,11 @@ function ProfileRequestsPanel() {
 export default function UsersScreen() {
   const [page, setPage] = useState(1);
   const [search, setSearch] = useState("");
+  const debouncedSearch = useDebouncedValue(search, 300);
   const [role, setRole] = useState<Role | "">("");
   const [status, setStatus] = useState("");
   const resource = useResource<AdminUser[]>(
-    `/admin/users${query({ page, q: search.trim(), role: role || undefined, status: status || undefined })}`,
+    `/admin/users${query({ page, q: debouncedSearch.trim(), role: role || undefined, status: status || undefined })}`,
   );
   const bento = useBento();
   const cols = bento.isDesktop ? 2 : 1;
@@ -620,6 +622,10 @@ export const ACTIONS: Record<AuditAction, string> = {
   PROFILE_REQUESTED: "Solicitud de perfil",
   PROFILE_REQUEST_APPROVED: "Solicitud de perfil aprobada",
   PROFILE_REQUEST_REJECTED: "Solicitud de perfil rechazada",
+  PROMOTION_CREATED: "Promoción creada",
+  PROMOTION_UPDATED: "Promoción actualizada",
+  PROMOTION_DEACTIVATED: "Promoción desactivada",
+  PROMOTION_DELETED: "Promoción eliminada",
   VERIFICATION_RESENT: "Verificación reenviada",
 };
 
@@ -676,7 +682,7 @@ export function AuditScreen() {
       </View>
       <Card variant="subtle">
         <View style={styles.row}>
-          {(["", "USER", "ORDER", "SERVICE_PROVIDER", "ESTABLISHMENT", "CONCERT", "RESERVATION", "PROFILE_REQUEST"] as const).map((value) => (
+          {(["", "USER", "ORDER", "TICKET", "PROMOTION", "SERVICE_PROVIDER", "ESTABLISHMENT", "CONCERT", "RESERVATION", "PROFILE_REQUEST"] as const).map((value) => (
             <Button
               key={value || "all"}
               title={value ? ENTITIES[value] : "Todo"}

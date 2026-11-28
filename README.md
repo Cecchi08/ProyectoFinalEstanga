@@ -23,27 +23,25 @@ La API autoriza **por permiso**. Cada cuenta tiene uno o más perfiles, y sus pe
 - Node.js, Express 5, MySQL 8+, mysql2, Zod, bcrypt y JWT. Backend mixto JS/TS: los módulos TypeScript usan `strict`; la autenticación conserva JavaScript.
 - API REST → controladores → servicios/permisos → repositorios → MySQL. Compras, stock, pagos simulados, reservas, cotizaciones, notificaciones y validación QR usan transacciones.
 - Discover calcula recomendaciones explicables con el historial de entradas, sin IA externa. Las notificaciones se consultan periódicamente; no son push.
-- Tema visual centralizado en `frontend/src/components/ui/theme.ts` (violeta eléctrico, solo modo oscuro). En Web también se expone como variables CSS `--venti-*`.
+- Tema visual Urbano Contemporáneo centralizado en `frontend/src/components/ui/theme.ts` y `palette.ts` (modos oscuro y claro con Amarillo Energético `#F5C542`). En Web también se expone como variables CSS `--venti-*`.
 
 ```text
 backend/src/                Rutas, controladores, servicios, repositorios y validadores
-backend/tests/              Pruebas HTTP con MySQL real
-backend/scripts/            Checks, respaldo/migración de la base y recorrido E2E en navegador
-backups/schema.sql          Esquema canónico vigente: tablas, triggers, procedimientos y datos iniciales
-migrations/                  Migraciones para bases creadas con una versión anterior del esquema
+backend/migrations/         Migraciones SQL versionadas (no se ejecutan automáticamente sobre producción)
+backend/tests/              Pruebas unitarias y pruebas de integración aisladas por TEST_DB_*
+backend/scripts/            Verificación de sintaxis/conexión y scripts de demo
 frontend/app/               Rutas Expo Router
 frontend/src/               Pantallas, componentes, tema, contextos y cliente HTTP
-frontend/tests/             Pruebas unitarias del cliente
-docs/                       Contratos, permisos, instalación y manual
+frontend/tests/             Pruebas unitarias del cliente (HTTP, sesión y sincronización)
 ```
 
 ## Inicio local
 
-Requisitos: Node **22.13+** (validado con 24), npm, MySQL 8.0+/8.4 y SMTP de desarrollo o real. OAuth requiere credenciales propias y es opcional. Instrucciones completas y SQL: [Instalación](docs/INSTALLATION.md).
+Requisitos: Node **22.13+** (validado con 24), npm, MySQL 8.0+/8.4 y SMTP de desarrollo o real. OAuth requiere credenciales propias y es opcional.
 
-1. En MySQL 8 (no MariaDB), ejecutar `SOURCE /ruta/al/proyecto/backups/schema.sql;` sobre una instalación nueva y crear el usuario limitado de la API. Después, registrar la primera cuenta y darle el perfil ADMIN por SQL ([pasos](docs/INSTALLATION.md#cuentas-y-perfiles-para-la-demostración)).
+1. Configurar una base MySQL 8 con el esquema de Venti y aplicar manualmente las migraciones de `backend/migrations/` cuando corresponda (previo respaldo).
 2. Ejecutar `cd backend; npm ci` y `cd frontend; npm ci`.
-3. Copiar `backend/.env.example` a `backend/.env` y `frontend/.env.example` a `frontend/.env`. Configurar MySQL, secreto JWT aleatorio, SMTP y URL de la API.
+3. Copiar `backend/.env.example` a `backend/.env` y `frontend/.env.example` a `frontend/.env`. Configurar `MYSQL_PUBLIC_URL`, secreto JWT aleatorio, SMTP y URL de la API.
 4. En una terminal: `cd backend`, `npm run build`, `npm start` (desarrollo: `npm run dev`).
 5. En otra: `cd frontend`, `npm run web` para navegador o `npm start` para Expo. En teléfono, usar la IP LAN de la API; `localhost` apunta al propio dispositivo.
 
@@ -51,50 +49,25 @@ API local: `http://localhost:3000`; Web: `http://localhost:8081`. `.env.example`
 
 ## Verificación
 
-Instalar ambas carpetas primero: las herramientas de lint compartidas están en `frontend/devDependencies`. Los tests backend crean y eliminan únicamente bases aleatorias `venti_test_*`; requieren MySQL aislado y variables `TEST_DB_*` ([pasos](docs/INSTALLATION.md#tests)).
+Instalar ambas carpetas primero: las herramientas de lint compartidas están en `frontend/devDependencies`. Las pruebas de integración MySQL (`features-integration.test.mjs`, `sync-and-filters.test.mjs`, `sync-coupons-purchases-auth.test.mjs`) están protegidas por `backend/tests/test-db.guard.mjs` y **exigen** configurar `TEST_DB_HOST=127.0.0.1`, `TEST_DB_PORT` (distinto de `3306`), `TEST_DB_USER`, `TEST_DB_PASSWORD` y `TEST_DB_NAME=venti_test*`; abortan automáticamente si se intenta apuntar a Aiven o a la base `venti`.
 
 ```text
 backend:  npm run check
 backend:  npm run db:check
 backend:  npm run lint
-backend:  npm test
+backend:  node --import tsx --test tests/facebook-oauth.test.mjs tests/security-roles-oauth.test.mjs tests/reservations-commerce-stats.test.mjs
 backend:  npm run build
 frontend: npm run typecheck
 frontend: npm run lint
-frontend: npm test
+frontend: node --experimental-strip-types --test tests/session-and-http.test.mjs tests/sync-engine.test.mjs
 frontend: npm run build
-frontend: npm run build:native
-frontend: npx expo install --check
-backend:  npm run test:e2e
 ```
-
-El E2E necesita:
-
-- el Web exportado con API `http://localhost:3000`;
-- Chromium de Playwright (o `E2E_BROWSER_CHANNEL=msedge`);
-- los puertos 3000 y 8081 libres.
-
-Recorre el flujo a **390, 768 y 1440 px**:
-
-- perfiles asignados por un ADMIN y activados por autoservicio;
-- conciertos con artistas en el cartel y filtro de precio;
-- compra con pago simulado, QR leído desde la imagen y rechazo del segundo escaneo;
-- reservas de espacios que acepta el venue;
-- cotizaciones de servicios.
-
-El script se actualizó al flujo actual pero **todavía no se ejecutó**. Nunca hay que correrlo contra la base de producción: crea su propia base `venti_test_*`.
 
 `build:native` exporta bundles Android/iOS; no produce APK ni reemplaza una prueba física.
 
-## Entrega y documentación
+## Notas operativas y de seguridad
 
-- [Instalación desde cero y Android/EAS](docs/INSTALLATION.md)
-- [API: rutas, bodies, permisos y errores](docs/API.md)
-- [Manual por rol y demostración](docs/USER_MANUAL.md)
-- [Seguridad y autorización](docs/permissions.md)
-- [Perfiles, permisos y endpoints](docs/PERMISOS.md)
-- [Etapa 8: resultados y pendientes](docs/VENTI_ETAPA_8.md)
-
-SMTP/OAuth reales y APK firmado requieren configuración externa. Con `REQUIRE_EMAIL_VERIFICATION=true` (valor por defecto), el login exige el email verificado. Antes de exposición pública, revisar los avisos transitivos de Expo detallados en el informe de entrega.
-
-La operación actual admite una instancia Node: estados OAuth y rate limiting están en memoria. Access JWT de 15 minutos por defecto; logout/reset revocan refresh, sin blacklist de access. SMTP se envía después del commit sin cola persistente. Producción requiere TLS, CORS exacto y `TRUST_PROXY_HOPS` acorde al proxy real. No registrar cuerpos de autenticación, Authorization, QR ni URLs con tokens.
+- El backend utiliza `MYSQL_PUBLIC_URL` como única fuente de conexión hacia MySQL.
+- En entornos serverless (Vercel), los estados efímeros OAuth (`oauth_ephemeral_tokens`) y ventanas de rate limiting (`rate_limits`) requieren persistencia compartida en MySQL (`backend/migrations/20261127_serverless_oauth_and_ratelimit.sql`): en producción (`NODE_ENV=production`) fallan cerrado (`503`) si la tabla no existe salvo habilitación explícita con `ALLOW_INMEMORY_SECURITY_FALLBACK=true` (en desarrollo local mantienen respaldo en memoria).
+- Access JWT de 15 minutos por defecto; logout, suspensión y reset revocan refresh tokens en MySQL.
+- Con `REQUIRE_EMAIL_VERIFICATION=true` (valor por defecto), el login exige el email verificado. Producción requiere TLS, CORS exacto y `TRUST_PROXY_HOPS` acorde al proxy real.

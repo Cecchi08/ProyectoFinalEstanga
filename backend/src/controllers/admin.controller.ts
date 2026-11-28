@@ -10,6 +10,7 @@ const id = (req: Request) => idSchema.parse(req.params.id);
 const page = (res: Response, result: { data: unknown; total: number }, query: { page: number; limit: number }) =>
     res.json({ success: true, data: result.data, pagination: { page: query.page, limit: query.limit, total: result.total, total_pages: Math.ceil(result.total / query.limit) } });
 
+/** Controlador HTTP para gestión de usuarios, perfiles, auditoría, verificación y organizaciones. */
 export class AdminController {
     constructor(private readonly service: AdminService) {}
     users = async (req: Request, res: Response) => { const query = userQuerySchema.parse(req.query); page(res, await this.service.users(query), query); };

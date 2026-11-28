@@ -74,6 +74,9 @@ const schema = z.object({
         }
     }
 });
+/**
+ * Valida y normaliza las variables de entorno del backend y comprueba que `MYSQL_PUBLIC_URL` sea válida.
+ */
 export function loadEnv(source = process.env) {
     const parsed = schema.safeParse(source);
     if (!parsed.success)

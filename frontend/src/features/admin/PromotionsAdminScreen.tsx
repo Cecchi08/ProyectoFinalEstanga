@@ -29,6 +29,7 @@ import {
   useBento,
   useForm,
 } from "../../components/ui";
+import { Select } from "../../components/ui/Select";
 import { TagIcon } from "../../components/ui/icons";
 
 const PROMO_STATUS_LABELS: Record<string, string> = {
@@ -183,13 +184,12 @@ function PromotionFormFields({
             onChangeText={(v) => setFormData({ ...formData, maxUses: v })}
           />
         </View>
-        <View style={{ flex: 1, minWidth: 140 }}>
-          <Field
-            label="ID Concierto (opcional)"
-            keyboardType="number-pad"
-            placeholder="Vacío para todos"
-            value={formData.concertId}
-            onChangeText={(v) => setFormData({ ...formData, concertId: v })}
+        <View style={{ flex: 1, minWidth: 180 }}>
+          <Select
+            label="Concierto (opcional)"
+            path="/concerts"
+            values={formData.concertId ? [formData.concertId] : []}
+            onChange={(vals) => setFormData({ ...formData, concertId: vals[0] ?? "" })}
           />
         </View>
       </View>
@@ -219,6 +219,7 @@ export default function PromotionsAdminScreen() {
   const debouncedSearch = useDebouncedValue(search, 300);
   const [statusFilter, setStatusFilter] = useState<string>("ALL");
   const [editingPromo, setEditingPromo] = useState<AdminPromotion | null>(null);
+  const [confirmDeletePromo, setConfirmDeletePromo] = useState<AdminPromotion | null>(null);
   const [isCreating, setIsCreating] = useState(false);
   const [formData, setFormData] = useState<FormState>(makeDefaultForm);
 
@@ -290,11 +291,7 @@ export default function PromotionsAdminScreen() {
     action.run(async () => {
       editForm.assertValid();
       const { code: _ignoredCode, ...rest } = validatePromoForm(formData, false);
-      const body = {
-        ...rest,
-        ...(editingPromo && editingPromo.status !== "EXPIRED" ? { status: editingPromo.status } : {}),
-      };
-      await api.request(`/admin/promotions/${id}/update`, { method: "POST", body });
+      await api.request(`/admin/promotions/${id}/update`, { method: "POST", body: rest });
       editForm.reset();
       setEditingPromo(null);
       action.setMessage("Promoción actualizada con éxito.");
@@ -315,6 +312,7 @@ export default function PromotionsAdminScreen() {
       const res = await api.request<{ deleted: boolean; deactivated: boolean }>(`/admin/promotions/${promo.id}/delete`, {
         method: "POST",
       });
+      setConfirmDeletePromo(null);
       if (editingPromo?.id === promo.id) setEditingPromo(null);
       action.setMessage(
         res.data?.deleted
@@ -514,9 +512,30 @@ export default function PromotionsAdminScreen() {
                     <Button
                       title="Eliminar"
                       secondary
-                      onPress={() => void handleDelete(promo)}
+                      onPress={() => setConfirmDeletePromo(promo)}
                     />
                   </View>
+                  {confirmDeletePromo?.id === promo.id && (
+                    <Card variant="subtle" style={{ marginTop: 8, gap: 8 }}>
+                      <Copy size="small" weight="700">
+                        ¿Confirmás eliminar el cupón {promo.code}? Si ya tiene usos históricos pasará a Inactiva.
+                      </Copy>
+                      <View style={styles.row}>
+                        <Button
+                          title="Confirmar eliminación"
+                          danger
+                          disabled={action.busy}
+                          onPress={() => void handleDelete(promo)}
+                        />
+                        <Button
+                          title="Cancelar"
+                          secondary
+                          disabled={action.busy}
+                          onPress={() => setConfirmDeletePromo(null)}
+                        />
+                      </View>
+                    </Card>
+                  )}
                 </Card>
               </View>
             );

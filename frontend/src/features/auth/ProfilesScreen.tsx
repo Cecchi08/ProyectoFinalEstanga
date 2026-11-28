@@ -1,3 +1,4 @@
+// Pantalla de gestión de perfiles comerciales del usuario: activación de autoservicio (ARTISTA) y solicitudes al administrador.
 import { useState } from "react";
 import { View } from "react-native";
 import { router } from "expo-router";
@@ -53,8 +54,7 @@ export default function ProfilesScreen() {
         "/me/profiles",
         { method: "POST", body: { role } },
       );
-      auth.applyAccess(data);
-      auth.setActiveRole(role);
+      auth.applyAccess(data, role);
       action.setMessage(
         data.changed
           ? `Perfil ${ROLE_LABELS[role]} activado.`

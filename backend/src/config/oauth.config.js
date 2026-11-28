@@ -1,4 +1,6 @@
 import { AppError } from '../utils/app-error.util.js';
+
+/** Construye la configuración de autorización, intercambio de token y callback para el proveedor OAuth indicado. */
 export function oauthConfig(env, provider) {
     const prefix = provider.toUpperCase();
     const clientId = env[`${prefix}_CLIENT_ID`];

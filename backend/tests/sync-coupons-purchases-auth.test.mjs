@@ -2,8 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import bcrypt from 'bcrypt';
 import request from 'supertest';
-import { loadEnv } from '../src/config/env.config.js';
-import { createPool, MysqlDatabase } from '../src/config/db.config.js';
+import { openSafeTestDatabase } from './test-db.guard.mjs';
 import { createApp } from '../src/app.js';
 import { AccessTokens } from '../src/utils/jwt.util.js';
 import { MysqlAuthRepository } from '../src/repositories/mysql.repository.js';
@@ -15,9 +14,7 @@ class NoopMailer {
 }
 
 test('Auditoría completa: Cupones (CRUD/edición/vencimiento/agotamiento/sync), Mis compras (buscador/filtros/aislamiento) y Último Login (tradicional/OAuth/refresh)', async () => {
-    const env = loadEnv();
-    const pool = createPool({ ...process.env, DB_CONNECTION_LIMIT: 2 });
-    const database = new MysqlDatabase(pool);
+    const { env, pool, database } = openSafeTestDatabase(process.env);
     const mailer = new NoopMailer();
     const app = createApp({ env, database, mailer });
     const tokens = new AccessTokens(env);
@@ -125,7 +122,7 @@ test('Auditoría completa: Cupones (CRUD/edición/vencimiento/agotamiento/sync),
                     },
                 },
             );
-            const started = oauthSvc.start(provider, 'web', 'challenge-1234567890');
+            const started = await oauthSvc.start(provider, 'web', 'challenge-1234567890');
             const parsedStart = new URL(started.url);
             const state = parsedStart.searchParams.get('state');
             const cb = await oauthSvc.callback(provider, state, started.browser, 'provider-code', undefined);

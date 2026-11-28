@@ -19,12 +19,13 @@ export function getServerNow(clientNowMs = Date.now()): number {
 }
 
 export class ApiError extends Error {
-  constructor(
-    public code: string,
-    message: string,
-    public status = 0,
-  ) {
+  readonly code: string;
+  readonly status: number;
+
+  constructor(code: string, message: string, status = 0) {
     super(message);
+    this.code = code;
+    this.status = status;
   }
 }
 export interface TokenStorage {
@@ -61,11 +62,19 @@ export class HttpClient {
     options: { method?: string; body?: unknown },
     payload: Envelope<unknown>,
   ) => void = () => {};
+  readonly base: string;
+  private storage: TokenStorage;
+  private transport: typeof fetch;
+
   constructor(
-    readonly base: string,
-    private storage: TokenStorage,
-    private transport: typeof fetch = (...args) => fetch(...args),
-  ) {}
+    base: string,
+    storage: TokenStorage,
+    transport: typeof fetch = (...args) => fetch(...args),
+  ) {
+    this.base = base;
+    this.storage = storage;
+    this.transport = transport;
+  }
   private persist(refreshToken: string | null) {
     this.writes = this.writes
       .catch(() => {})
@@ -120,7 +129,14 @@ export class HttpClient {
         await this.accept(response.data);
         return response.data;
       } catch (error) {
-        if (revision === this.revision) await this.clear();
+        // Solo limpiamos la sesión almacenada cuando el servidor rechaza explícitamente
+        // el refresh token (401/403). Errores de transporte, timeouts o 5xx conservan el token.
+        const isExplicitAuthRejection =
+          error instanceof ApiError &&
+          (error.status === 401 || error.status === 403);
+        if (revision === this.revision && isExplicitAuthRejection) {
+          await this.clear();
+        }
         throw error;
       }
     })();
@@ -227,19 +243,23 @@ export class HttpClient {
     return envelope;
   }
 }
-// Normaliza la URL base de la API y evita usar por error la URL del propio frontend en Vercel/local.
+// Normaliza la URL base de la API y evita usar por error la URL del propio frontend en Vercel/local,
+// preservando siempre puertos explícitos configurados en localhost o 127.0.0.1 (ej. :4000).
 export const normalizeApiBase = (
   value: string | undefined,
   fallback = "http://localhost:3000",
   currentHost = typeof window !== "undefined" ? (window.location?.hostname ?? "").toLowerCase() : "",
+  currentPort = typeof window !== "undefined" ? (window.location?.port ?? "") : "",
 ) => {
   const raw = value?.trim();
   if (!raw) return fallback;
   try {
     const url = new URL(raw);
     const host = url.hostname.toLowerCase();
-    const isSameHost = currentHost && (host === currentHost || raw.toLowerCase().includes(currentHost));
-    const isLikelyFrontend = isSameHost && /(vercel\.app|localhost|127\.0\.0\.1)/i.test(host);
+    const isLocalHost = host === "localhost" || host === "127.0.0.1";
+    const isSameHost = Boolean(currentHost && host === currentHost);
+    const portMatches = !currentPort || url.port === currentPort;
+    const isLikelyFrontend = isSameHost && (isLocalHost ? portMatches : /\.vercel\.app$/i.test(host));
     if (isLikelyFrontend) {
       console.warn(
         "EXPO_PUBLIC_API_URL apunta al frontend. Reemplazá el valor por la URL pública del backend en Vercel.",

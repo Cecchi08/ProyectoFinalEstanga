@@ -84,11 +84,23 @@ export class CommerceRepository {
         return (await this.rows<ConcertRow>(`SELECT id, organizer_user_id AS organizer_id, title AS name, status,
             starts_at AS start_datetime, ends_at AS end_datetime FROM concerts WHERE id = ? FOR UPDATE`, [id]))[0];
     }
+    /**
+     * Calcula las unidades realmente comprometidas para un tipo de entrada:
+     * - Entradas emitidas en estado `VALID` o `USED` pertenecientes a órdenes `CONFIRMED`
+     *   (excluyendo entradas `CANCELLED` por arrepentimiento parcial o cancelación).
+     * - Unidades reservadas temporalmente en órdenes `PENDING` todavía vigentes.
+     * La primera lectura consistente ocurre después de bloquear concierto y tipo (`FOR UPDATE`).
+     */
     async committed(typeId: string): Promise<number> {
-        // La primera lectura consistente ocurre DESPUÉS de los locks de concierto/tipo (seguro bajo REPEATABLE READ).
-        const row = (await this.rows(`SELECT COALESCE(SUM(oi.quantity), 0) AS quantity FROM order_items oi
-            JOIN orders o ON o.id = oi.order_id
-            WHERE oi.ticket_type_id = ? AND (o.status = 'CONFIRMED' OR (o.status = 'PENDING' AND o.expires_at > NOW()))`, [typeId]))[0];
+        const row = (await this.rows(`SELECT
+            (SELECT COUNT(*) FROM tickets t
+             JOIN order_items oi ON oi.id = t.order_item_id
+             JOIN orders o ON o.id = oi.order_id
+             WHERE t.ticket_type_id = ? AND o.status = 'CONFIRMED' AND t.status IN ('VALID', 'USED'))
+            +
+            (SELECT COALESCE(SUM(oi.quantity), 0) FROM order_items oi
+             JOIN orders o ON o.id = oi.order_id
+             WHERE oi.ticket_type_id = ? AND o.status = 'PENDING' AND o.expires_at > NOW()) AS quantity`, [typeId, typeId]))[0];
         return Number(row.quantity);
     }
     async reserve(userId: string, expires: Date, idempotencyKey: string, requestHash: string): Promise<string> {

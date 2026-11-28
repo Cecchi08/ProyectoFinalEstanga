@@ -13,7 +13,7 @@ const fail = (status: number, code: string, message: string): never => { throw n
 const required = <T>(value: T | undefined, message = 'Recurso inexistente.'): T => value ?? fail(404, 'NOT_FOUND', message);
 const admin = (user?: Principal) => can(user, P.marketplaceAdmin);
 export const SIMULATED_PAYMENT_NOTICE = 'Pago simulado: no se cobró dinero real ni se guardaron datos de tarjeta.';
-// SIGNAL prefixes raised by the schema's triggers and procedures.
+// Códigos de error de negocio emitidos por las validaciones transaccionales de reservas y traducidos a HTTP.
 const signals: Record<string, number> = {
     SLOT_CONFLICT: 409, SLOT_BLOCKED: 409, VENUE_NOT_AVAILABLE: 409, VENUE_NOT_FOUND: 404, RESERVATION_NOT_FOUND: 404, HOLD_EXPIRED: 409,
     INVALID_STATUS: 409, INVALID_TRANSITION: 409, IMMUTABLE_RESERVATION: 409, MISSING_OCCUPANCY: 409, INVALID_OCCUPANCY_RANGE: 422,
@@ -54,11 +54,10 @@ export class MarketplaceService {
             throw error;
         }
     }
-    // Procedures that START TRANSACTION themselves run on a connection without an outer transaction.
-    // Two holds on the same establishment can deadlock on the FK share lock -> establishment lock upgrade; retry.
-    private async procedure<T>(work: (repo: MarketplaceRepository) => Promise<T>): Promise<T> {
+    // Ejecuta una transacción con reintento automático ante colisiones ER_LOCK_DEADLOCK.
+    private async retryDeadlock<T>(work: () => Promise<T>): Promise<T> {
         for (let attempt = 1; ; attempt++) {
-            try { return await this.run(false, work); }
+            try { return await work(); }
             catch (error) {
                 if (!deadlock(error) || attempt >= 5) throw error;
                 await new Promise(resolve => setTimeout(resolve, attempt * (5 + Math.random() * 20)));
@@ -258,14 +257,14 @@ export class MarketplaceService {
             return repo.blocks(establishmentId);
         });
     }
+    /** Crea un bloqueo de franja validando solapamientos transaccionalmente contra reservas activas. */
     createBlock(establishmentId: string, input: BlockInput, user: Principal) {
-        return this.run(true, async repo => {
+        return this.retryDeadlock(() => this.run(true, async repo => {
             const establishment = required(await repo.establishment(establishmentId));
             await this.provider(repo, user, String(establishment.organization_id), true);
-            // trg_venue_blocks_bi rejects blocks over active reservations (SLOT_CONFLICT).
             const id = await repo.createBlock({ ...input, establishment_id: establishmentId, created_by_user_id: user.id });
             return repo.block(id);
-        });
+        }));
     }
     removeBlock(id: string, user: Principal) {
         return this.run(true, async repo => {
@@ -347,68 +346,83 @@ export class MarketplaceService {
             return this.quoteDetails(repo, id);
         });
     }
+    /**
+     * Acepta un presupuesto `SENT` creando el HOLD correspondiente, las ocupaciones e historial
+     * en una única transacción atómica (evitando holds huérfanos ante rollback).
+     */
     async acceptQuote(id: string, user: Principal) {
-        const quote = await this.run(false, async repo => (await this.quoteAccess(repo, id, user)).quote);
-        if (quote.requester_user_id !== user.id) fail(403, 'FORBIDDEN', 'Solo quien pidió el presupuesto puede aceptarlo.');
-        if (quote.status === 'EXPIRED') {
-            await this.run(true, async repo => { if ((await repo.lockQuote(id))?.status === 'SENT') await repo.updateQuote(id, { status: 'EXPIRED' }); });
-            fail(409, 'QUOTE_EXPIRED', 'El presupuesto venció.');
-        }
-        if (quote.status !== 'SENT') fail(409, 'INVALID_STATE', 'Solo se acepta un presupuesto enviado.');
-        if ((quote.setup_start_at as Date) <= new Date()) fail(409, 'INVALID_DATE', 'La franja del presupuesto ya comenzó.');
-        // The procedure commits the HOLD first; if the quote changed meanwhile the hold is released in the same step that checks it.
-        const reservationId = await this.procedure(repo => repo.createHold({ venue_id: String(quote.venue_id), user_id: user.id, quote_id: id,
-            mode: String(quote.occupancy_mode), event_name: String(quote.event_name), expected_attendance: quote.expected_attendance as number | null,
-            setup_start_at: quote.setup_start_at as Date, event_start_at: quote.event_start_at as Date, event_end_at: quote.event_end_at as Date,
-            teardown_end_at: quote.teardown_end_at as Date, total: String(quote.total_amount) }));
-        const outcome = await this.run(true, async repo => {
-            const locked = required(await repo.lockQuote(id));
-            await repo.lockReservation(reservationId);
-            if (locked.status !== 'SENT' || (locked.valid_until as Date) <= new Date()) {
-                await repo.setReservationStatus(reservationId, user.id, 'CANCELLED', 'El presupuesto dejó de estar disponible.');
-                return { error: true as const };
+        return this.retryDeadlock(() => this.run(true, async tx => {
+            const locked = required(await tx.lockQuote(id), 'Presupuesto inexistente.');
+            const { quote } = await this.quoteAccess(tx, id, user);
+            if (quote.requester_user_id !== user.id) fail(403, 'FORBIDDEN', 'Solo quien pidió el presupuesto puede aceptarlo.');
+            if (quote.status === 'EXPIRED' || (locked.status === 'SENT' && (locked.valid_until as Date) <= new Date())) {
+                if (locked.status === 'SENT') await tx.updateQuote(id, { status: 'EXPIRED' });
+                fail(409, 'QUOTE_EXPIRED', 'El presupuesto venció.');
             }
-            await repo.updateQuote(id, { status: 'ACCEPTED', accepted_at: new Date() });
-            await repo.notifyProviders(String(quote.venue_id), 'QUOTE_UPDATE', { quote_id: id, reservation_id: reservationId },
+            if (locked.status !== 'SENT') fail(409, 'INVALID_STATE', 'Solo se acepta un presupuesto enviado.');
+            if ((quote.setup_start_at as Date) <= new Date()) fail(409, 'INVALID_DATE', 'La franja del presupuesto ya comenzó.');
+
+            const reservationId = await tx.createHold({
+                venue_id: String(quote.venue_id),
+                user_id: user.id,
+                quote_id: id,
+                mode: String(quote.occupancy_mode),
+                event_name: String(quote.event_name),
+                expected_attendance: quote.expected_attendance as number | null,
+                setup_start_at: quote.setup_start_at as Date,
+                event_start_at: quote.event_start_at as Date,
+                event_end_at: quote.event_end_at as Date,
+                teardown_end_at: quote.teardown_end_at as Date,
+                total: String(quote.total_amount),
+            });
+            await tx.updateQuote(id, { status: 'ACCEPTED', accepted_at: new Date() });
+            await tx.notifyProviders(String(quote.venue_id), 'QUOTE_UPDATE', { quote_id: id, reservation_id: reservationId },
                 'Presupuesto aceptado', `${String(quote.event_name)}: reserva temporal creada, pendiente de pago.`);
-            return { quote: await this.quoteDetails(repo, id), reservation: await repo.reservationDetails(required(await repo.reservation(reservationId))) };
-        });
-        if ('error' in outcome) fail(409, 'QUOTE_UNAVAILABLE', 'El presupuesto cambió mientras se aceptaba.');
-        return outcome;
+            return {
+                quote: await this.quoteDetails(tx, id),
+                reservation: await tx.reservationDetails(required(await tx.reservation(reservationId))),
+            };
+        }));
     }
 
-    // ---- Reservations ----
+    // ---- Reservas ----
     private async reservationAccess(repo: MarketplaceRepository, id: string, user: Principal): Promise<{ reservation: Row; provider: boolean }> {
         const reservation = required(await repo.reservation(id), 'Reserva inexistente.');
         const provider = await this.isProvider(repo, user, String(reservation.organization_id), P.reservationsManage);
         if (reservation.user_id !== user.id && !provider) fail(404, 'NOT_FOUND', 'Reserva inexistente.');
         return { reservation, provider };
     }
+
+    /**
+     * Crea una reserva directa (`HOLD`) validando capacidad, duración mínima, importe y disponibilidad
+     * en la misma transacción ACID con reintento ante deadlocks.
+     */
     async createReservation(input: ReservationInput, user: Principal) {
         const slot = window(input);
-        // Direct booking uses the list price; booking a whole establishment is negotiated through a quote.
+        // La reserva directa utiliza tarifa de lista; ocupar el establecimiento entero requiere presupuesto.
         if (input.occupancy_mode !== 'VENUE') fail(422, 'QUOTE_REQUIRED', 'Reservar el establecimiento completo requiere un presupuesto.');
-        const venue = await this.run(false, repo => this.visibleVenue(repo, input.venue_id));
-        capacity(venue, input.expected_attendance);
-        const minutes = (slot.teardown_end_at.getTime() - slot.setup_start_at.getTime()) / 60000;
-        if (minutes < Number(venue.min_booking_minutes)) fail(422, 'BELOW_MIN_BOOKING', `La reserva mínima es de ${String(venue.min_booking_minutes)} minutos.`);
-        const total = (cents(String(venue.price_per_hour)) * BigInt(minutes) + 30n) / 60n;
-        if (total > MAX_AMOUNT) fail(422, 'INVALID_TOTAL', 'Importe demasiado alto.');
-        const id = await this.procedure(repo => repo.createHold({ venue_id: input.venue_id, user_id: user.id, quote_id: null, mode: input.occupancy_mode,
-            event_name: input.event_name, expected_attendance: input.expected_attendance ?? null, ...slot, total: decimal(total) }));
-        try {
-            return await this.run(true, async repo => {
-                if (input.notes) await repo.setNotes(id, input.notes);
-                await repo.notifyProviders(input.venue_id, 'RESERVATION_UPDATE', { reservation_id: id }, 'Nueva solicitud de reserva',
-                    `${input.event_name} en ${String(venue.name)}: pendiente de pago y de tu aceptación.`);
-                return repo.reservationDetails(required(await repo.reservation(id)));
+        return this.retryDeadlock(() => this.run(true, async repo => {
+            const venue = await this.visibleVenue(repo, input.venue_id);
+            capacity(venue, input.expected_attendance);
+            const minutes = (slot.teardown_end_at.getTime() - slot.setup_start_at.getTime()) / 60000;
+            if (minutes < Number(venue.min_booking_minutes)) fail(422, 'BELOW_MIN_BOOKING', `La reserva mínima es de ${String(venue.min_booking_minutes)} minutos.`);
+            const total = (cents(String(venue.price_per_hour)) * BigInt(minutes) + 30n) / 60n;
+            if (total > MAX_AMOUNT) fail(422, 'INVALID_TOTAL', 'Importe demasiado alto.');
+            const id = await repo.createHold({
+                venue_id: input.venue_id,
+                user_id: user.id,
+                quote_id: null,
+                mode: input.occupancy_mode,
+                event_name: input.event_name,
+                expected_attendance: input.expected_attendance ?? null,
+                ...slot,
+                total: decimal(total),
             });
-        } catch (error) {
-            // The hold is already committed by sp_create_reservation_hold: release it so a failed request
-            // leaves no blocked slot the client never saw. The original error is what the client receives.
-            await this.run(true, repo => repo.setReservationStatus(id, user.id, 'CANCELLED', 'No se pudo registrar la solicitud.')).catch(() => undefined);
-            throw error;
-        }
+            if (input.notes) await repo.setNotes(id, input.notes);
+            await repo.notifyProviders(input.venue_id, 'RESERVATION_UPDATE', { reservation_id: id }, 'Nueva solicitud de reserva',
+                `${input.event_name} en ${String(venue.name)}: pendiente de pago y de tu aceptación.`);
+            return repo.reservationDetails(required(await repo.reservation(id)));
+        }));
     }
     reservation(id: string, user: Principal) {
         return this.run(false, async repo => repo.reservationDetails((await this.reservationAccess(repo, id, user)).reservation));
@@ -426,7 +440,7 @@ export class MarketplaceService {
         return refunded;
     }
     async cancelReservation(id: string, reason: string | null | undefined, user: Principal) {
-        const outcome = await this.run(true, async repo => {
+        const outcome = await this.retryDeadlock(() => this.run(true, async repo => {
             const locked = required(await repo.lockReservation(id), 'Reserva inexistente.');
             const { reservation, provider } = await this.reservationAccess(repo, id, user);
             if (locked.status === 'EXPIRED' && locked.status_code === 'HOLD') {
@@ -453,14 +467,14 @@ export class MarketplaceService {
             else if (provider) await new NotificationsRepository(repo.connection).marketplace(String(reservation.user_id), 'RESERVATION_UPDATE', { reservation_id: id },
                 'Reserva cancelada', `${String(reservation.event_name)} fue cancelada por el espacio.${note}`);
             return { expired: false as const, data: await repo.reservationDetails(required(await repo.reservation(id))) };
-        });
+        }));
         if (outcome.expired) fail(409, 'RESERVATION_EXPIRED', 'La reserva temporal venció.');
         return outcome.data;
     }
     // The venue answers a direct booking (no quote). Accepting needs the simulated payment first: the payment
     // confirms the purchase and the venue's acceptance confirms the reservation. Rejecting cancels and refunds.
     async acceptReservation(id: string, user: Principal) {
-        const outcome = await this.run(true, async repo => {
+        const outcome = await this.retryDeadlock(() => this.run(true, async repo => {
             const locked = required(await repo.lockReservation(id), 'Reserva inexistente.');
             const { reservation, provider } = await this.reservationAccess(repo, id, user);
             if (!provider) fail(403, 'FORBIDDEN', 'Solo el espacio acepta la reserva.');
@@ -476,7 +490,7 @@ export class MarketplaceService {
             await new NotificationsRepository(repo.connection).marketplace(String(reservation.user_id), 'RESERVATION_UPDATE', { reservation_id: id },
                 'Reserva confirmada', `${String(reservation.event_name)}: el espacio aceptó tu reserva.`);
             return { expired: false as const, data: await repo.reservationDetails(required(await repo.reservation(id))) };
-        });
+        }));
         if (outcome.expired) fail(409, 'RESERVATION_EXPIRED', 'La reserva temporal venció.');
         return outcome.data;
     }
@@ -488,6 +502,10 @@ export class MarketplaceService {
         });
         return this.cancelReservation(id, reason, user);
     }
+    /**
+     * Registra el pago simulado de una reserva en una transacción ACID única (sin SPs que auto-confirmen
+     * ni dependencia de triggers externos), expirando holds caducados o confirmando reservas con presupuesto.
+     */
     async pay(id: string, outcome: 'APPROVED' | 'REJECTED', user: Principal) {
         const reservation = await this.run(false, async repo => (await this.reservationAccess(repo, id, user)).reservation);
         if (reservation.user_id !== user.id) fail(403, 'FORBIDDEN', 'Solo quien reservó puede pagar.');
@@ -502,11 +520,9 @@ export class MarketplaceService {
             fail(409, 'HOLD_EXPIRED', 'La reserva temporal venció y no puede pagarse.');
         }
         if (reservation.status !== 'HOLD') fail(409, 'INVALID_STATUS', 'Solo se paga una reserva temporal (HOLD).');
-        // sp_simulate_payment locks the reservation and records the payment. With an accepted quote it also confirms the
-        // reservation; a direct booking stays in HOLD (extended up to 48 h) until the venue accepts it.
-        const paymentId = await this.procedure(repo => repo.simulatePayment(id, user.id, outcome === 'APPROVED'));
-        // The payment is committed from here on. A notification failure must not answer an error that invites paying
-        // again: the notice goes in its own transaction, is retried once and, if it still fails, is logged like email delivery.
+
+        const paymentId = await this.retryDeadlock(() => this.run(true, repo => repo.simulatePayment(id, user.id, outcome === 'APPROVED')));
+        // El pago ya quedó confirmado en BD; un error al notificar no debe revertirlo ni invitar a reintentar el cobro.
         let notificationFailed = false;
         for (let attempt = 1; outcome === 'APPROVED' && attempt <= 2; attempt++) {
             try {

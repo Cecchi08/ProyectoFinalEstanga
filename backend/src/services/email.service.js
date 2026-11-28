@@ -2,6 +2,16 @@
 import nodemailer from 'nodemailer';
 import { waitUntil } from '@vercel/functions';
 
+/** Escapa caracteres HTML especiales para prevenir inyección en plantillas de correo. */
+function escapeHtml(value) {
+    return String(value ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
 export class SmtpMailer {
     env;
     transporter;
@@ -43,6 +53,8 @@ export class SmtpMailer {
     async send(message) {
         // Notificación por correo de suspensión de cuenta
         if (message.kind === 'suspension') {
+            const safeUserNameHtml = message.userName ? escapeHtml(message.userName) : '';
+            const safeReasonHtml = message.reason ? escapeHtml(message.reason) : '';
             const userName = message.userName ? ` ${message.userName}` : '';
             const text = `Hola${userName},\n\nTe informamos que tu cuenta en Venti ha sido suspendida.${message.reason ? '\n\nMotivo informado por el equipo de administración:\n' + message.reason : ''}\n\nSi considerás que esto es un error o necesitás más detalles, comunicate con el equipo de soporte de Venti.\n\nAtentamente,\nEquipo de Venti`;
             const html = `
@@ -53,12 +65,12 @@ export class SmtpMailer {
                 </div>
                 <h2 style="color: #EF4444; margin-top: 0;">Tu cuenta ha sido suspendida</h2>
                 <p style="color: #D4D4D8; line-height: 1.6;">
-                  Hola${userName ? ` <strong>${message.userName}</strong>` : ''}, te informamos que el acceso a tu cuenta en Venti ha sido temporalmente suspendido por un administrador.
+                  Hola${safeUserNameHtml ? ` <strong>${safeUserNameHtml}</strong>` : ''}, te informamos que el acceso a tu cuenta en Venti ha sido temporalmente suspendido por un administrador.
                 </p>
-                ${message.reason ? `
+                ${safeReasonHtml ? `
                 <div style="background-color: #18181B; border-left: 4px solid #EF4444; padding: 12px 16px; margin: 16px 0; border-radius: 4px;">
                   <strong style="color: #F43F5E; font-size: 13px; text-transform: uppercase;">Motivo de la suspensión:</strong>
-                  <p style="color: #E4E4E7; margin: 6px 0 0 0; font-style: italic;">${message.reason}</p>
+                  <p style="color: #E4E4E7; margin: 6px 0 0 0; font-style: italic;">${safeReasonHtml}</p>
                 </div>` : ''}
                 <p style="color: #A1A1AA; font-size: 14px; line-height: 1.5;">
                   Si considerás que esto se debe a un error o deseás solicitar una revisión, comunicate con el equipo de soporte de Venti.
@@ -80,6 +92,8 @@ export class SmtpMailer {
 
         // Notificación por correo de reactivación de cuenta
         if (message.kind === 'reactivation') {
+            const safeUserNameHtml = message.userName ? escapeHtml(message.userName) : '';
+            const safeReasonHtml = message.reason ? escapeHtml(message.reason) : '';
             const userName = message.userName ? ` ${message.userName}` : '';
             const text = `Hola${userName},\n\n¡Buenas noticias! Tu cuenta en Venti ha sido reactivada. Ya podés volver a ingresar y acceder a tus funciones habituales.${message.reason ? '\n\nDetalle adicional:\n' + message.reason : ''}\n\nIngresá a la plataforma con tus credenciales habituales.\n\nAtentamente,\nEquipo de Venti`;
             const html = `
@@ -90,12 +104,12 @@ export class SmtpMailer {
                 </div>
                 <h2 style="color: #10B981; margin-top: 0;">Tu cuenta ha sido reactivada</h2>
                 <p style="color: #D4D4D8; line-height: 1.6;">
-                  Hola${userName ? ` <strong>${message.userName}</strong>` : ''}, nos alegra comunicarte que tu cuenta en Venti ha sido reactivada exitosamente. Ya podés iniciar sesión con normalidad.
+                  Hola${safeUserNameHtml ? ` <strong>${safeUserNameHtml}</strong>` : ''}, nos alegra comunicarte que tu cuenta en Venti ha sido reactivada exitosamente. Ya podés iniciar sesión con normalidad.
                 </p>
-                ${message.reason ? `
+                ${safeReasonHtml ? `
                 <div style="background-color: #18181B; border-left: 4px solid #10B981; padding: 12px 16px; margin: 16px 0; border-radius: 4px;">
                   <strong style="color: #10B981; font-size: 13px; text-transform: uppercase;">Detalle de la reactivación:</strong>
-                  <p style="color: #E4E4E7; margin: 6px 0 0 0;">${message.reason}</p>
+                  <p style="color: #E4E4E7; margin: 6px 0 0 0;">${safeReasonHtml}</p>
                 </div>` : ''}
                 <p style="color: #A1A1AA; font-size: 14px; line-height: 1.5;">
                   Gracias por ser parte de nuestra comunidad de música en vivo.

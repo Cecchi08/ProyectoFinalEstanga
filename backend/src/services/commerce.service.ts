@@ -294,7 +294,7 @@ export class CommerceService {
                         await repo.invalidateTickets(id);
                         await repo.setPurchaseStatus(id, 'CANCELLED');
                         await repo.audit({
-                            actor: user.id, action: 'ORDER_CANCELLED' as any, target: purchase.user_id, entity: { type: 'ORDER', id },
+                            actor: user.id, action: 'ORDER_CANCELLED', target: purchase.user_id, entity: { type: 'ORDER', id },
                             details: {
                                 reason: consumeResult === 'EXHAUSTED' ? 'PROMOTION_EXHAUSTED' : isExpired ? 'PROMOTION_EXPIRED' : 'PROMOTION_UNAVAILABLE',
                                 promotion_id: purchase.promotion_id,

@@ -1,5 +1,5 @@
 import { View } from 'react-native';
-import Svg, { Rect, Text as SvgText } from 'react-native-svg';
+import Svg, { G, Rect, Text as SvgText } from 'react-native-svg';
 import { BentoGrid, Card, Copy, colors, money, styles, useBento } from '../../components/ui';
 import type { Statistics } from '../../types/api';
 
@@ -35,12 +35,12 @@ export default function StatisticsCharts({ data }: { data: Statistics }) {
                     const height = Math.max(6, (day.tickets_sold / max) * 165);
                     const x = 24 + index * step;
                     return (
-                      <Svg key={day.date}>
+                      <G key={day.date}>
                         <Rect x={x} y={25} width={step * 0.65} height={165} rx={6} fill={colors.border} opacity={0.35} />
                         <Rect x={x} y={190 - height} width={step * 0.65} height={height} rx={6} fill={colors.accent} />
                         <SvgText x={x + step * 0.325} y={180 - height} textAnchor="middle" fontSize={13} fontWeight="700" fill={colors.text}>{day.tickets_sold}</SvgText>
                         <SvgText x={x + step * 0.325} y={214} textAnchor="middle" fontSize={11} fill={colors.muted}>{day.date.slice(5)}</SvgText>
-                      </Svg>
+                      </G>
                     );
                   })}
                 </Svg>

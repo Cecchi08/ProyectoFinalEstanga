@@ -45,9 +45,18 @@ export class AuthService {
         await repo.insertToken(kind, user.id, hashToken(token), new Date(Date.now() + ttl));
         return { to: user.email, kind, token };
     }
+    /**
+     * Registra una cuenta nueva por formulario tradicional.
+     * Regla de seguridad: toda cuenta registrada públicamente inicia únicamente con el rol `COMPRADOR`.
+     * Si la persona eligió un perfil profesional (`ORGANIZADOR`, `VENUE`, `EMPRESA_SERVICIOS`),
+     * se crea además una solicitud `PENDING` en `profile_requests` para revisión administrativa.
+     * @param {{ first_name: string, last_name: string, email: string, password: string, phone?: string | null, role?: string }} input Datos validados.
+     * @returns {Promise<{ user: unknown, roles: string[], requested_role: string | null, message: string }>} Usuario creado y mensaje contextual.
+     */
     async register(input) {
         const password_hash = await bcrypt.hash(input.password, this.env.BCRYPT_ROUNDS);
-        const requestedRole = input.role === 'ESPACIO_FISICO' ? 'VENUE' : (input.role ?? 'COMPRADOR');
+        const rawRequested = input.role === 'ESPACIO_FISICO' ? 'VENUE' : (input.role ?? 'COMPRADOR');
+        const requiresApproval = ['ORGANIZADOR', 'VENUE', 'EMPRESA_SERVICIOS'].includes(rawRequested);
         try {
             const result = await this.db.transaction(async (repo) => {
                 if (await repo.findUserByEmail(input.email))
@@ -60,12 +69,26 @@ export class AuthService {
                     password_hash,
                     email_verified_at: null,
                 });
-                await repo.initializeUser(user.id, requestedRole);
+                // Nunca asignar roles comerciales ni administrativos directamente desde el registro público.
+                await repo.initializeUser(user.id, 'COMPRADOR');
+                if (requiresApproval && typeof repo.createProfileRequestOnRegister === 'function') {
+                    await repo.createProfileRequestOnRegister(user.id, rawRequested);
+                }
                 const mail = await this.emailToken(repo, user, 'verification');
                 return { user: publicUser(user), roles: await repo.roles(user.id), mail };
             });
             this.mailer.enqueue(result.mail);
-            return { user: result.user, roles: result.roles, message: 'Cuenta creada. Revisá tu email para verificarla.' };
+            const message = requiresApproval
+                ? 'Cuenta creada como Comprador. Revisá tu email para verificarla; tu solicitud de perfil profesional quedó pendiente de aprobación administrativa.'
+                : rawRequested === 'ARTISTA'
+                    ? 'Cuenta creada como Comprador. Revisá tu email para verificarla y activá tu perfil Artista desde Mis perfiles.'
+                    : 'Cuenta creada. Revisá tu email para verificarla.';
+            return {
+                user: result.user,
+                roles: result.roles,
+                requested_role: rawRequested !== 'COMPRADOR' ? rawRequested : null,
+                message,
+            };
         }
         catch (error) {
             if (isDuplicate(error))
@@ -192,25 +215,43 @@ export class AuthService {
         });
         return { message: 'Contraseña actualizada. Iniciá sesión nuevamente.' };
     }
+    /**
+     * Resuelve o crea la identidad local asociada a un inicio o vinculación OAuth externa.
+     * Reglas anti-apropiación (anti-takeover):
+     * - Si el proveedor ya está vinculado a `(provider, subject)`, solo marca el correo como verificado
+     *   cuando `identity.emailVerified === true` y coincide con el correo de la cuenta.
+     * - Al ingresar por primera vez con un email ya existente en `users`, **solo** vincula automáticamente
+     *   si tanto el proveedor (`identity.emailVerified`) como la cuenta local (`user.email_verified_at`)
+     *   tienen el correo verificado. En caso contrario exige `409 OAUTH_LINK_REQUIRED`.
+     * - Si se crea una cuenta nueva con correo no verificado por el proveedor (ej. Facebook), se envía correo
+     *   de validación y se informa `403 EMAIL_VERIFICATION_REQUIRED` tras confirmar la transacción.
+     * @param {{ provider: string, subject: string, email: string | null, emailVerified: boolean, firstName: string, lastName: string }} identity Perfil del proveedor.
+     * @param {string} [linkUserId] ID de usuario autenticado si proviene de vinculación explícita `/link`.
+     * @returns {Promise<string>} ID del usuario verificado listo para emitir sesión.
+     */
     async oauthIdentity(identity, linkUserId) {
         try {
             const result = await this.db.transaction(async (repo) => {
                 const existingId = await repo.oauthUser(identity.provider, identity.subject);
                 if (existingId) {
                     if (linkUserId && existingId !== linkUserId)
-                        throw new AppError(409, 'OAUTH_LINK_CONFLICT', 'La cuenta OAuth ya está vinculada.');
+                        throw new AppError(409, 'OAUTH_LINK_CONFLICT', 'La cuenta OAuth ya está vinculada a otro usuario.');
                     const user = await repo.findUserById(existingId, true);
                     this.active(user);
-                    if (identity.emailVerified && !user.email_verified_at) {
+                    if (identity.emailVerified && !user.email_verified_at && (!identity.email || !user.email || identity.email === user.email)) {
                         await repo.markVerified(user.id);
                         await repo.invalidateUserTokens('verification', user.id);
                         user.email_verified_at = new Date();
                     }
-                    this.verified(user);
-                    return { id: user.id, mail: null };
+                    if (this.env.REQUIRE_EMAIL_VERIFICATION && !user.email_verified_at) {
+                        const verifyMail = user.email ? await this.emailToken(repo, user, 'verification') : null;
+                        return { id: user.id, mail: verifyMail, pendingVerificationEmail: user.email };
+                    }
+                    return { id: user.id, mail: null, pendingVerificationEmail: null };
                 }
                 let user;
                 let mail = null;
+                let pendingVerificationEmail = null;
                 if (linkUserId) {
                     user = await repo.findUserById(linkUserId, true);
                     this.active(user);
@@ -222,28 +263,47 @@ export class AuthService {
                     user = await repo.findUserByEmail(identity.email, true);
                     if (user) {
                         this.active(user);
-                        // La vinculación automática se habilitó intencionalmente por simplicidad del proyecto (evitando fricción en el usuario).
-                        // Aplica a todos los proveedores OAuth (Google, GitHub y Facebook), incluso si el proveedor no marca emailVerified=true.
-                        if (!user.email_verified_at) {
-                            await repo.markVerified(user.id);
-                            await repo.invalidateUserTokens('verification', user.id);
-                            user.email_verified_at = new Date();
+                        // Protección anti-takeover: nunca auto-vincular ni verificar por un email no verificado
+                        // por el proveedor o perteneciente a una cuenta local cuya propiedad aún no fue confirmada.
+                        if (!identity.emailVerified || !user.email_verified_at) {
+                            throw new AppError(
+                                409,
+                                'OAUTH_LINK_REQUIRED',
+                                !identity.emailVerified
+                                    ? 'Ya existe una cuenta registrada con este email y el proveedor no verificó tu casilla. Iniciá sesión con tu contraseña y vinculá este acceso desde tu perfil.'
+                                    : 'Ya existe una cuenta pendiente de verificación con este email. Verificá tu correo o iniciá sesión con tu contraseña para vincular este acceso.',
+                            );
                         }
                     }
                     else {
-                        user = await repo.createUser({ email: identity.email, first_name: identity.firstName, last_name: identity.lastName,
-                            password_hash: null, email_verified_at: identity.emailVerified ? new Date() : null });
-                        await repo.initializeUser(user.id);
-                        if (!identity.emailVerified)
+                        user = await repo.createUser({
+                            email: identity.email,
+                            first_name: identity.firstName,
+                            last_name: identity.lastName,
+                            password_hash: null,
+                            email_verified_at: identity.emailVerified ? new Date() : null,
+                        });
+                        await repo.initializeUser(user.id, 'COMPRADOR');
+                        if (!identity.emailVerified) {
                             mail = await this.emailToken(repo, user, 'verification');
+                            pendingVerificationEmail = identity.email;
+                        }
                     }
                 }
                 await repo.linkOAuth(user.id, identity.provider, identity.subject);
-                return { id: user.id, mail };
+                return { id: user.id, mail, pendingVerificationEmail };
             });
             if (result.mail)
                 this.mailer.enqueue(result.mail);
-            // Se verifica después del commit para conservar la nueva cuenta OAuth sin verificar y su token de verificación.
+            if (this.env.REQUIRE_EMAIL_VERIFICATION && result.pendingVerificationEmail) {
+                throw new AppError(
+                    403,
+                    'EMAIL_VERIFICATION_REQUIRED',
+                    'Cuenta creada. Revisá tu email para verificar tu casilla antes de iniciar sesión.',
+                    { email: result.pendingVerificationEmail },
+                );
+            }
+            // Se valida el acceso vigente tras confirmar la transacción para respetar posibles bloqueos o verificación pendiente.
             await this.principal(result.id);
             return result.id;
         }

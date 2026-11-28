@@ -74,7 +74,13 @@ export default function AuthScreen({ mode }: { mode: Mode }) {
   const resendAction = useAction();
   const form = useForm();
   const { desktop } = useBento();
-  const params = useLocalSearchParams<{ code?: string; token?: string; email?: string }>();
+  const params = useLocalSearchParams<{
+    code?: string;
+    token?: string;
+    email?: string;
+    error?: string;
+    message?: string;
+  }>();
   const url = Linking.useURL();
 
   const [email, setEmail] = useState(params.email ?? "");
@@ -87,6 +93,8 @@ export default function AuthScreen({ mode }: { mode: Mode }) {
   const [token, setToken] = useState(params.token ?? "");
   const [registeredSuccess, setRegisteredSuccess] = useState(false);
   const [verifiedSuccess, setVerifiedSuccess] = useState(false);
+  const [oauthErrorCode, setOauthErrorCode] = useState<string | null>(params.error ?? null);
+  const [oauthErrorMessage, setOauthErrorMessage] = useState<string | null>(params.message ?? null);
   // Proveedor pendiente de confirmación explícita en Venti antes de redirigir (GitHub / Facebook).
   const [confirmOAuthProvider, setConfirmOAuthProvider] = useState<"github" | "facebook" | null>(null);
 
@@ -129,15 +137,41 @@ export default function AuthScreen({ mode }: { mode: Mode }) {
     };
   }, [mode, token, verifiedSuccess]);
 
-  // Manejo del intercambio de credenciales OAuth de terceros.
+  // Manejo del intercambio de credenciales OAuth de terceros y errores redirigidos desde el callback.
   useEffect(() => {
-    if (mode === "oauth-callback" && params.code) {
+    if (mode !== "oauth-callback") return;
+    let code = params.code;
+    let err = params.error;
+    let msg = params.message;
+    let mail = params.email;
+    if (Platform.OS === "web" && typeof window !== "undefined") {
+      const sp = new URLSearchParams(window.location.search);
+      code = code ?? sp.get("code") ?? undefined;
+      err = err ?? sp.get("error") ?? undefined;
+      msg = msg ?? sp.get("message") ?? undefined;
+      mail = mail ?? sp.get("email") ?? undefined;
+    } else if (url) {
+      const sp = new URLSearchParams(url.split("?")[1]?.split("#")[0] ?? "");
+      code = code ?? sp.get("code") ?? undefined;
+      err = err ?? sp.get("error") ?? undefined;
+      msg = msg ?? sp.get("message") ?? undefined;
+      mail = mail ?? sp.get("email") ?? undefined;
+    }
+    if (mail) setEmail(mail);
+    if (err) {
+      setOauthErrorCode(err);
+      setOauthErrorMessage(msg ?? "No se pudo completar el acceso con el proveedor externo.");
+      return;
+    }
+    if (code) {
+      setOauthErrorCode(null);
+      setOauthErrorMessage(null);
       void action.run(async () => {
-        await finishOAuth(params.code!);
+        await finishOAuth(code!);
         router.replace("/cartelera");
       });
     }
-  }, [mode, params.code]);
+  }, [mode, params.code, params.error, params.message, params.email, url]);
 
   if (
     auth.user &&
@@ -400,6 +434,70 @@ export default function AuthScreen({ mode }: { mode: Mode }) {
             </View>
             {!desktop && roleInfo}
           </>
+        ) : mode === "oauth-callback" ? (
+          <View
+            style={{
+              flexGrow: 1,
+              flexShrink: 1,
+              minWidth: 0,
+              maxWidth: 540,
+              alignSelf: "center",
+              width: "100%",
+              gap: 16,
+            }}
+          >
+            <Card variant="featured" style={{ gap: 14 }}>
+              <Text style={styles.heading}>
+                {oauthErrorCode === "EMAIL_VERIFICATION_REQUIRED"
+                  ? "Verificá tu correo para continuar"
+                  : oauthErrorCode
+                    ? "No pudimos completar el acceso"
+                    : "Conectando tu cuenta"}
+              </Text>
+              {oauthErrorCode ? (
+                <>
+                  <Notice
+                    tone={oauthErrorCode === "EMAIL_VERIFICATION_REQUIRED" ? "warning" : undefined}
+                    error={oauthErrorCode !== "EMAIL_VERIFICATION_REQUIRED"}
+                    message={oauthErrorMessage ?? "La autenticación externa no pudo completarse."}
+                  />
+                  {oauthErrorCode === "EMAIL_VERIFICATION_REQUIRED" && (
+                    <View style={{ gap: 10 }}>
+                      <Field
+                        label="Correo electrónico"
+                        required
+                        value={email}
+                        onChangeText={setEmail}
+                        keyboardType="email-address"
+                        autoComplete="email"
+                      />
+                      <ActionFeedback action={resendAction} />
+                      <Button
+                        title="Reenviar correo de validación"
+                        secondary
+                        disabled={resendAction.busy}
+                        onPress={handleResendVerification}
+                      />
+                    </View>
+                  )}
+                  <View style={styles.row}>
+                    <Button title="Volver a iniciar sesión" onPress={() => router.replace("/login")} />
+                    <Button title="Crear cuenta" secondary onPress={() => router.replace("/register")} />
+                  </View>
+                </>
+              ) : (
+                <>
+                  <Copy muted>
+                    Validando credenciales de acceso con Venti. Aguardá un instante...
+                  </Copy>
+                  <ActionFeedback action={action} />
+                  {action.error ? (
+                    <Button title="Volver a iniciar sesión" onPress={() => router.replace("/login")} />
+                  ) : null}
+                </>
+              )}
+            </Card>
+          </View>
         ) : mode === "verify-email" ? (
           // Vista especializada para validación de correo: al venir desde el enlace del mail muestra el resultado directo sin pedir email.
           <View
@@ -613,14 +711,15 @@ export default function AuthScreen({ mode }: { mode: Mode }) {
                     <Text style={styles.heading}>{titles[mode]}</Text>
                     {mode === "register" && (
                       <View style={{ gap: 10 }}>
-                        <Text style={styles.label}>ELEGÍ EL PERFIL DE TU CUENTA</Text>
+                        <Text style={styles.label}>PERFIL INICIAL DE TU CUENTA</Text>
                         <Copy muted size="small">
-                          Elegí el tipo de actividad principal que querés desarrollar dentro de Venti.
+                          Toda cuenta nueva se crea con el rol Comprador. Si querés operar como Organizador, Espacio Físico o Empresa de Servicios, enviaremos automáticamente tu solicitud a administración para aprobación.
                         </Copy>
                         <View style={{ gap: 8 }}>
                           {PUBLIC_REGISTRATION_ROLES.map((item) => {
                             const selected = role === item;
                             const guide = ROLE_GUIDES[item];
+                            const requiresAdmin = item === "ORGANIZADOR" || item === "VENUE" || item === "EMPRESA_SERVICIOS";
                             return (
                               <Pressable
                                 key={item}
@@ -643,7 +742,7 @@ export default function AuthScreen({ mode }: { mode: Mode }) {
                                     {guide.title}
                                   </Copy>
                                   <Text style={{ color: selected ? colors.accent : colors.muted, fontSize: 12, fontWeight: "700" }}>
-                                    {selected ? "● Seleccionado" : "○ Elegir"}
+                                    {selected ? "● Seleccionado" : requiresAdmin ? "○ Con aprobación" : "○ Elegir"}
                                   </Text>
                                 </View>
                                 <Copy muted size="small">{guide.subtitle}</Copy>
@@ -734,13 +833,11 @@ export default function AuthScreen({ mode }: { mode: Mode }) {
                     )}
                     <ActionFeedback action={action} />
                   </FormScope>
-                  {mode !== "oauth-callback" && (
-                    <Button
-                      title={mode === "register" ? "Registrarme" : mode === "reset-password" ? "Cambiar contraseña" : "Continuar"}
-                      disabled={action.busy}
-                      onPress={() => void submit()}
-                    />
-                  )}
+                  <Button
+                    title={mode === "register" ? "Registrarme" : mode === "reset-password" ? "Cambiar contraseña" : "Continuar"}
+                    disabled={action.busy}
+                    onPress={() => void submit()}
+                  />
                 </Card>
               )}
               <Card variant="subtle" style={{ paddingVertical: 14 }}>

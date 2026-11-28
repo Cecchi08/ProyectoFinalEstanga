@@ -8,6 +8,7 @@ import {
   Button,
   Card,
   Copy,
+  Field,
   Notice,
   Page,
   Pager,
@@ -193,6 +194,8 @@ function Scanner({
   const [result, setResult] = useState("");
   // Indica si la última validación fue exitosa (VALID).
   const [valid, setValid] = useState(false);
+  // Ingreso manual alternativo para dispositivos o navegadores web sin cámara habilitada.
+  const [manualToken, setManualToken] = useState("");
   // Bloqueo visual mientras se consulta al backend.
   const [busy, setBusy] = useState(false);
   // Lock sincrónico para evitar múltiples envíos por lecturas consecutivas del mismo QR.
@@ -247,6 +250,7 @@ function Scanner({
       );
       setValid(data.result === "VALID");
       setResult(scanMessage(data.result));
+      setManualToken("");
       // Notifica en tiempo real al resto de vistas abiertas (el store ya actualiza la lista de asistentes).
       if (data.result === "VALID") {
         notifyTicketValidated();
@@ -262,20 +266,37 @@ function Scanner({
     locked.current = false;
     setResult("");
     setValid(false);
+    setManualToken("");
   };
   return (
     <Card variant="featured">
       <SectionHeader
         title="Escáner QR de acceso"
-        subtitle="Apuntá la cámara al código QR de la entrada para validar el ingreso."
+        subtitle="Apuntá la cámara al código QR de la entrada o ingresá el código manualmente para validar el ingreso."
       />
       {!camera && !result && (
-        <View style={styles.row}>
-          <Button
-            title={busy ? "Validando entrada..." : "Escanear código QR"}
-            disabled={busy || locked.current || !concert.trim()}
-            onPress={() => void openScanner()}
+        <View style={{ gap: 10 }}>
+          <View style={styles.row}>
+            <Button
+              title={busy ? "Validando entrada..." : "Escanear código QR"}
+              disabled={busy || locked.current || !concert.trim()}
+              onPress={() => void openScanner()}
+            />
+          </View>
+          <Field
+            label="Validación manual (código QR)"
+            placeholder="Pegá el token QR de la entrada..."
+            value={manualToken}
+            onChangeText={setManualToken}
           />
+          <View style={styles.row}>
+            <Button
+              title={busy ? "Validando..." : "Validar código manual"}
+              secondary
+              disabled={busy || locked.current || !concert.trim() || !manualToken.trim()}
+              onPress={() => void scan(manualToken)}
+            />
+          </View>
         </View>
       )}
       {camera && (

@@ -5,7 +5,7 @@ export { palettes, shadowPalettes, type ColorToken, type ThemeName } from "./pal
 
 // En web cada token es una variable CSS, por lo que cambiar de tema solo alterna data-theme en <html>.
 // En iOS/Android los objetos de tokens se rellenan en sitio con la paleta activa (applyNativePalette)
-// y Root remonta las pantallas para que los estilos leídos al renderizar tomen los nuevos valores.
+// y los componentes UI suscriptos a useThemeMode se re-renderizan sin desmontar el árbol de navegación.
 export const cssVar = (name: string) => `--venti-${name.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`)}`;
 const web = Platform.OS === "web";
 const asVars = <T extends Record<string, string>>(source: T, prefix = "") =>

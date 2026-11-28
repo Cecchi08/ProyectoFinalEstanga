@@ -7,7 +7,12 @@ import { PERMISSIONS as P } from '../utils/access.util.js';
 import { grantSchema, selfProfileSchema, suspendSchema } from '../validators/admin.schemas.ts';
 import type { Database } from '../types/management.types.ts';
 
-export function adminRoutes(database: Database, authenticate: RequestHandler, mailer?: any, emailVerificationHours = 24): Router {
+interface AdminMailer {
+    enqueue(msg: { kind: 'suspension' | 'reactivation' | 'verification'; to: string; reason?: string; userName?: string; token?: string }): void;
+}
+
+/** Registra las rutas de perfiles propios y administración de usuarios, auditoría y organizaciones. */
+export function adminRoutes(database: Database, authenticate: RequestHandler, mailer?: AdminMailer, emailVerificationHours = 24): Router {
     const router = Router();
     const controller = new AdminController(new AdminService(database, mailer, emailVerificationHours));
     router.use(['/admin/users', '/admin/audit'], authenticate, requirePermission(P.usersManage), (_req, res, next) => {

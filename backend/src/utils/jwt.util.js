@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { ROLES } from '../types/auth.types.js';
 import { unauthorized } from './app-error.util.js';
 const claims = z.object({ sub: z.string().regex(/^[1-9]\d*$/), roles: z.array(z.enum(ROLES)).min(1), exp: z.number(), iat: z.number() });
+/** Emite y verifica access tokens JWT HS256 con emisor, audiencia y tiempo máximo de vida estrictos. */
 export class AccessTokens {
     env;
     expiresIn;

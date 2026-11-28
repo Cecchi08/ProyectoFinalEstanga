@@ -1,8 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import request from 'supertest';
-import { loadEnv } from '../src/config/env.config.js';
-import { createPool, MysqlDatabase } from '../src/config/db.config.js';
+import { openSafeTestDatabase } from './test-db.guard.mjs';
 import { createApp } from '../src/app.js';
 import { AccessTokens } from '../src/utils/jwt.util.js';
 import { MysqlAuthRepository } from '../src/repositories/mysql.repository.js';
@@ -12,9 +11,7 @@ class NoopMailer {
 }
 
 test('Auditoría integral: filtros de cartelera, sincronización /sync/versions y CRUD en dos sesiones simultáneas', async () => {
-    const env = loadEnv();
-    const pool = createPool({ ...process.env, DB_CONNECTION_LIMIT: 2 });
-    const database = new MysqlDatabase(pool);
+    const { env, pool, database } = openSafeTestDatabase(process.env);
     const app = createApp({ env, database, mailer: new NoopMailer() });
     const tokens = new AccessTokens(env);
 

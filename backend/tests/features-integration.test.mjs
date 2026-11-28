@@ -2,8 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import bcrypt from 'bcrypt';
 import request from 'supertest';
-import { loadEnv } from '../src/config/env.config.js';
-import { createPool, MysqlDatabase } from '../src/config/db.config.js';
+import { openSafeTestDatabase } from './test-db.guard.mjs';
 import { createApp } from '../src/app.js';
 import { AccessTokens } from '../src/utils/jwt.util.js';
 import { MysqlAuthRepository } from '../src/repositories/mysql.repository.js';
@@ -82,9 +81,7 @@ test('Lógica pura de historial y arrepentimiento (Ley 24.240 / CCyC art. 1110 /
 });
 
 test('Integración end-to-end: Mis entradas, Arrepentimiento, Eventos Cancelados/Reprogramados, Admin Tickets seguro, Login tracking y Sync', async () => {
-    const env = loadEnv();
-    const pool = createPool({ ...process.env, DB_CONNECTION_LIMIT: 2 });
-    const database = new MysqlDatabase(pool);
+    const { env, pool, database } = openSafeTestDatabase(process.env);
     const mailer = new NoopMailer();
     const app = createApp({ env, database, mailer });
     const tokens = new AccessTokens(env);

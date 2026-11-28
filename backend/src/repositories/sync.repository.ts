@@ -56,9 +56,10 @@ export class SyncRepository {
         pushConcertScope();
         pushConcertScope();
 
+        // Incluye atributos mutables del recital en el hash para detectar ediciones ocurridas dentro del mismo segundo (`DATETIME` sin microsegundos).
         columns.push(
             `(SELECT CONCAT(
-                (SELECT CONCAT(COUNT(*), ':', COALESCE(MAX(c.id), 0), ':', ${ts('MAX(c.updated_at)')}, ':', COALESCE(BIT_XOR(CRC32(CONCAT_WS('|', c.id, c.status, COALESCE(c.city_id, ''), COALESCE(c.venue_id, ''), ${ts('c.updated_at')}))), 0)) FROM concerts c WHERE ${concertScope}),
+                (SELECT CONCAT(COUNT(*), ':', COALESCE(MAX(c.id), 0), ':', ${ts('MAX(c.updated_at)')}, ':', COALESCE(BIT_XOR(CRC32(CONCAT_WS('|', c.id, c.status, c.title, c.artist_name, COALESCE(c.city_id, ''), COALESCE(c.venue_id, ''), COALESCE(c.venue_name, ''), COALESCE(c.address_line, ''), COALESCE(c.description, ''), COALESCE(c.image_url, ''), ${ts('c.starts_at')}, COALESCE(${ts('c.ends_at')}, ''), ${ts('c.updated_at')}))), 0)) FROM concerts c WHERE ${concertScope}),
                 '|',
                 (SELECT CONCAT(COUNT(*), ':', ${ts('MAX(tt.updated_at)')}, ':', COALESCE(SUM(tt.quantity_sold), 0), ':', COALESCE(SUM(tt.quantity_total), 0), ':', COALESCE(BIT_XOR(CRC32(CONCAT_WS('|', tt.id, tt.price, tt.is_active, tt.quantity_total, tt.quantity_sold))), 0)) FROM ticket_types tt JOIN concerts c ON c.id = tt.concert_id WHERE ${concertChildScope}),
                 '|',
@@ -132,10 +133,13 @@ export class SyncRepository {
                     '|',
                     (SELECT CONCAT(COUNT(*), ':', COALESCE(BIT_XOR(ur.role_id), 0)) FROM user_roles ur WHERE ur.user_id = ?),
                     '|',
-                    (SELECT CONCAT(COUNT(*), ':', COALESCE(BIT_XOR(CRC32(CONCAT_WS('|', pr.id, pr.status, ${ts('pr.decided_at')}))), 0)) FROM profile_requests pr WHERE pr.user_id = ?)
+                    (SELECT CONCAT(COUNT(*), ':', COALESCE(BIT_XOR(CRC32(CONCAT_WS('|', pr.id, pr.status, ${ts('pr.decided_at')}))), 0)) FROM profile_requests pr WHERE pr.user_id = ?),
+                    '|',
+                    (SELECT CONCAT(COUNT(*), ':', COALESCE(BIT_XOR(CRC32(CONCAT_WS('|', cs.concert_id, c.status))), 0))
+                     FROM concert_staff cs JOIN concerts c ON c.id = cs.concert_id WHERE cs.user_id = ?)
                 )) AS me`,
             );
-            params.push(user.id, user.id, user.id);
+            params.push(user.id, user.id, user.id, user.id);
 
             columns.push(
                 `(SELECT COALESCE((SELECT CONCAT(recommendations_enabled, ':', notifications_enabled, ':', ${ts('updated_at')}) FROM user_preferences WHERE user_id = ?), 'default')) AS preferences`,

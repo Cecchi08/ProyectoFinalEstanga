@@ -887,6 +887,7 @@ function VenueForm({ establishmentId, venueId, done }: { establishmentId: string
     await api.request(venueId ? `/marketplace/venues/${venueId}/update` : `/marketplace/establishments/${establishmentId}/venues/create`, {
       method: "POST", body,
     });
+    dirtyVenue.current = false;
     await done();
   });
   return (
@@ -894,7 +895,7 @@ function VenueForm({ establishmentId, venueId, done }: { establishmentId: string
       <FormScope form={validation}>
         <SectionHeader title={venueId ? `Editar ${venue?.name ?? "espacio"}` : "Nuevo espacio"} />
         <ResourceState {...current} retry={() => void current.reload()} />
-        <Codes label="Tipo de espacio" items={catalogs.result?.data.venue_types} values={type} onChange={setType} />
+        <Codes label="Tipo de espacio" items={catalogs.result?.data.venue_types} values={type} onChange={(next) => { dirtyVenue.current = true; setType(next); }} />
         <View style={styles.formRow}>
           <View style={styles.grow}>
             <Field label="Nombre del espacio" required value={form.name ?? ""} onChangeText={(v) => set("name", v)} />
@@ -921,9 +922,9 @@ function VenueForm({ establishmentId, venueId, done }: { establishmentId: string
           </View>
         </View>
         <Copy muted>La reserva temporal dura 15 minutos hasta el pago, igual para todos los espacios.</Copy>
-        <Codes label="Comodidades" multiple items={catalogs.result?.data.amenities} values={amenities} onChange={setAmenities} />
+        <Codes label="Comodidades" multiple items={catalogs.result?.data.amenities} values={amenities} onChange={(next) => { dirtyVenue.current = true; setAmenities(next); }} />
         <Field label="Fotos (una URL por línea, la primera es la portada)" multiline value={form.photos ?? ""} onChangeText={(v) => set("photos", v)} />
-        <OpeningHoursEditor slots={openingHours} onChange={setOpeningHours} />
+        <OpeningHoursEditor slots={openingHours} onChange={(next) => { dirtyVenue.current = true; setOpeningHours(next); }} />
         <ActionFeedback action={action} />
         <View style={styles.row}>
           <Button title="Guardar espacio" disabled={action.busy} onPress={() => void save()} />

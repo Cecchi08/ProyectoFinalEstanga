@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from "react";
-import { Modal, Platform, Pressable, ScrollView, Text, View } from "react-native";
+import { KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, Text, View } from "react-native";
 import { useDebouncedValue } from "../../hooks/useDebouncedValue";
 import { useResource } from "../../hooks/useResource";
 import { api } from "../../services/api";
 import { ApiError } from "../../services/http";
 import { domainsForPath, subscribeDomains } from "../../services/syncEngine";
 import { Button, Copy, Field, Pager, ResourceState, colors, radius, shadows, styles, useBento } from "./index";
+import { useThemeMode } from "./themeMode";
 
 type SelectItem = { id: string | number; name?: string } & Record<string, unknown>;
 
@@ -51,6 +52,7 @@ export function Select<Item extends SelectItem = SelectItem>({
   searchable?: boolean;
   itemLabel?(item: Item): string;
 }) {
+  useThemeMode();
   const { mobile } = useBento();
   const [open, setOpen] = useState(false);
   const [page, setPage] = useState(1);
@@ -278,6 +280,11 @@ export function Select<Item extends SelectItem = SelectItem>({
           animationType="fade"
           onRequestClose={closeModal}
         >
+          <KeyboardAvoidingView
+            behavior={Platform.OS === "ios" ? "padding" : "height"}
+            enabled={Platform.OS !== "web"}
+            style={{ flex: 1 }}
+          >
           <View
             style={{
               flex: 1,
@@ -361,6 +368,7 @@ export function Select<Item extends SelectItem = SelectItem>({
               <Pager pagination={resource.result?.pagination} onPage={setPage} />
             </View>
           </View>
+          </KeyboardAvoidingView>
         </Modal>
       )}
     </View>

@@ -5,11 +5,15 @@ import { validateRequest } from '../middlewares/validation.middleware.js';
 import { PERMISSIONS as P } from '../utils/access.util.js';
 import { CommerceController } from '../controllers/commerce.controller.ts';
 import { CommerceService } from '../services/commerce.service.ts';
+import { MysqlRateLimitStore } from '../utils/rate-limit-store.util.js';
 import { emptySchema } from '../validators/management.schemas.ts';
 import { createPromotionSchema, promotionValidationSchema, purchasePaymentSchema, purchaseSchema, updatePromotionSchema, validationSchema, withdrawSchema } from '../validators/commerce.schemas.ts';
 import type { Database } from '../types/management.types.ts';
 
-export function commerceRoutes(database: Database, authenticate: RequestHandler): Router {
+/**
+ * Configura las rutas de compras, entradas QR, arrepentimiento y administración de promociones.
+ */
+export function commerceRoutes(database: Database, authenticate: RequestHandler, allowMemoryFallback = process.env.NODE_ENV !== 'production'): Router {
     const router = Router();
     const controller = new CommerceController(new CommerceService(database));
     router.use(['/purchases', '/tickets', '/promotions', '/admin/promotions'], authenticate, (_req, res, next) => { res.setHeader('Cache-Control', 'no-store'); next(); });
@@ -20,6 +24,7 @@ export function commerceRoutes(database: Database, authenticate: RequestHandler)
         limit: 30,
         standardHeaders: 'draft-8',
         legacyHeaders: false,
+        store: new MysqlRateLimitStore(database as never, 'promo', { allowMemoryFallback }),
         keyGenerator: req => `user:${req.user?.id ?? 'anonymous'}`,
         validate: { forwardedHeader: false, xForwardedForHeader: false, trustProxy: false },
         message: { success: false, error: { code: 'RATE_LIMITED', message: 'Demasiadas validaciones de código. Reintentá en un minuto.' } },

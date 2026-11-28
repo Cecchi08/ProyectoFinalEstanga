@@ -1,7 +1,6 @@
-// Códigos de permiso validados por la API. Las asignaciones por rol viven en MySQL (role_permissions);
-// backups/schema.sql las siembra. La propiedad y membresías (dueño del concierto, concert_staff,
-// organization_members) se verifican además encima de estos permisos. tickets.validate nunca se otorga por rol:
-// MysqlAuthRepository.access lo agrega dinámicamente mientras el usuario tenga asignación en concert_staff.
+// Códigos de permiso validados por la API. Las asignaciones por rol viven en MySQL (role_permissions) y sus ajustes en backend/migrations/.
+// La propiedad y membresías (dueño del concierto, concert_staff, organization_members) se verifican además encima de estos permisos.
+// `tickets.validate` nunca se otorga por rol: MysqlAuthRepository.access lo agrega dinámicamente mientras el usuario tenga asignación en concert_staff.
 export const PERMISSIONS = Object.freeze({
     concertsManage: 'concerts.manage',
     concertsManageAll: 'concerts.manage_all',

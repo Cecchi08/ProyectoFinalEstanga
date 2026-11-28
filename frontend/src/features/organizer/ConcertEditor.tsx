@@ -289,14 +289,17 @@ export default function ConcertEditor() {
           value={form.artist_name ?? ""}
           onChangeText={(v) => set("artist_name", v)}
         />
-        <ArtistPicker values={artists} onChange={(next) => { setArtists(next); setArtistsChanged(true); }} />
+        <ArtistPicker values={artists} onChange={(next) => { dirtyForm.current = true; setArtists(next); setArtistsChanged(true); }} />
         <Select
           label="Reserva confirmada (opcional)"
           path="/marketplace/reservations?status=CONFIRMED"
           searchable={false}
           itemLabel={(item) => `${String(item.event_name)} · ${String(item.venue_name)} · ${String(item.public_code)}`}
           values={form.reservation_id ? [form.reservation_id] : []}
-          onChange={(v) => setForm((current) => ({ ...current, reservation_id: v[0] ?? "", venue_id: "", venue_name: "", address_line: "", city_id: "" }))}
+          onChange={(v) => {
+            dirtyForm.current = true;
+            setForm((current) => ({ ...current, reservation_id: v[0] ?? "", venue_id: "", venue_name: "", address_line: "", city_id: "" }));
+          }}
         />
         {!form.reservation_id && (
           <Select
@@ -341,7 +344,10 @@ export default function ConcertEditor() {
             path="/genres"
             multiple
             values={genres}
-            onChange={setGenres}
+            onChange={(next) => {
+              dirtyForm.current = true;
+              setGenres(next);
+            }}
           />
         </View>
         <Button

@@ -2,6 +2,7 @@ import { useState } from "react";
 import { View } from "react-native";
 import { router } from "expo-router";
 import { useAuth } from "../../contexts/AuthContext";
+import { useDebouncedValue } from "../../hooks/useDebouncedValue";
 import { useResource } from "../../hooks/useResource";
 import { api } from "../../services/api";
 import { query } from "../../services/http";
@@ -16,8 +17,9 @@ export default function OrganizationsScreen() {
   const { can } = useAuth();
   const [page, setPage] = useState(1);
   const [search, setSearch] = useState("");
+  const debouncedSearch = useDebouncedValue(search, 300);
   const [kind, setKind] = useState<keyof typeof KINDS>("");
-  const resource = useResource<AdminOrganization[]>(`/admin/organizations${query({ page, q: search.trim(), kind: kind || undefined })}`);
+  const resource = useResource<AdminOrganization[]>(`/admin/organizations${query({ page, q: debouncedSearch.trim(), kind: kind || undefined })}`);
   const action = useAction();
   const bento = useBento();
   const cols = bento.isDesktop ? 2 : 1;

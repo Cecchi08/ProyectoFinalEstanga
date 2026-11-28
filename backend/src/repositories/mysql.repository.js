@@ -37,13 +37,54 @@ export class MysqlAuthRepository {
             throw new Error('No se pudo recuperar el usuario creado.');
         return user;
     }
+    /**
+     * Inicializa el perfil global de una cuenta nueva.
+     * Por seguridad, el registro público siempre asigna únicamente el rol base `COMPRADOR`.
+     * @param {string} id ID numérico del usuario.
+     * @param {string} [roleCode] Código del rol a asignar (por defecto `COMPRADOR`).
+     */
     async initializeUser(id, roleCode = DEFAULT_ROLE) {
         const normalizedRole = roleCode === 'ESPACIO_FISICO' ? 'VENUE' : (roleCode || DEFAULT_ROLE);
         await this.connection.execute('DELETE FROM user_roles WHERE user_id = ?', [id]);
         const [result] = await this.connection.execute('INSERT INTO user_roles (user_id, role_id) SELECT ?, id FROM roles WHERE code = ?', [id, normalizedRole]);
         if (result.affectedRows !== 1)
-            throw new Error(`Falta el rol ${normalizedRole}. Importar venti_shema2.sql.`);
+            throw new Error(`Falta el rol ${normalizedRole}. Importar esquema actualizado.`);
         await this.connection.execute('INSERT IGNORE INTO user_preferences (user_id) VALUES (?)', [id]);
+    }
+    /**
+     * Registra una solicitud de perfil profesional (`ORGANIZADOR`, `VENUE`, `EMPRESA_SERVICIOS`)
+     * en estado `PENDING` durante el registro, junto con su traza en `admin_audit_log`.
+     * No otorga el perfil hasta que un `ADMIN` apruebe explícitamente la solicitud.
+     * @param {string} userId ID del usuario solicitante.
+     * @param {string} roleCode Código del perfil solicitado.
+     * @returns {Promise<string>} ID de la solicitud creada.
+     */
+    async createProfileRequestOnRegister(userId, roleCode) {
+        const normalizedRole = roleCode === 'ESPACIO_FISICO' ? 'VENUE' : roleCode;
+        const roleRows = await this.rows('SELECT id FROM roles WHERE code = ?', [normalizedRole]);
+        const roleId = roleRows[0]?.id;
+        if (!roleId) {
+            throw new Error(`Falta el rol ${normalizedRole}.`);
+        }
+        await this.connection.execute(
+            `INSERT INTO profile_requests (user_id, role_id, status, reason)
+             VALUES (?, ?, 'PENDING', ?)`,
+            [userId, roleId, 'Solicitud generada automáticamente durante el registro inicial.'],
+        );
+        const row = (await this.rows('SELECT CAST(LAST_INSERT_ID() AS CHAR) AS id'))[0];
+        const requestId = String(row?.id);
+        await this.connection.execute(
+            `INSERT INTO admin_audit_log (actor_user_id, action, target_user_id, role_id, entity_type, entity_id, details)
+             VALUES (?, 'PROFILE_REQUESTED', ?, ?, 'PROFILE_REQUEST', ?, ?)`,
+            [
+                userId,
+                userId,
+                roleId,
+                requestId,
+                JSON.stringify({ request_id: requestId, role: normalizedRole, source: 'register' }),
+            ],
+        );
+        return requestId;
     }
     async roles(id) {
         const rows = await this.rows('SELECT r.code FROM roles r JOIN user_roles ur ON ur.role_id = r.id WHERE ur.user_id = ? ORDER BY r.id', [id]);

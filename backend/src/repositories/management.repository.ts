@@ -19,7 +19,16 @@ const columns = {
 type Table = keyof typeof columns;
 // max_per_order is NOT NULL in the schema; the API keeps null as "no limit" using the SMALLINT maximum.
 export const UNLIMITED_PER_ORDER = 65535;
+// El campo stock_available contempla entradas CONFIRMED no canceladas más órdenes PENDING vigentes,
+// replicando la validación exacta de CommerceRepository.committed() para mantener coherencia entre cartelera y checkout.
 export const ticketTypeSelect = `SELECT id, concert_id, name, description, price, currency, quantity_total AS stock_total, quantity_sold,
+    GREATEST(0, CAST(quantity_total AS SIGNED) - (
+        (SELECT COUNT(*) FROM tickets t JOIN order_items oi ON oi.id = t.order_item_id JOIN orders o ON o.id = oi.order_id
+         WHERE t.ticket_type_id = ticket_types.id AND o.status = 'CONFIRMED' AND t.status IN ('VALID', 'USED'))
+        +
+        (SELECT COALESCE(SUM(oi.quantity), 0) FROM order_items oi JOIN orders o ON o.id = oi.order_id
+         WHERE oi.ticket_type_id = ticket_types.id AND o.status = 'PENDING' AND o.expires_at > NOW())
+    )) AS stock_available,
     sales_start_at AS sale_start, sales_end_at AS sale_end, NULLIF(max_per_order, ${UNLIMITED_PER_ORDER}) AS max_per_purchase,
     is_active, created_at, updated_at FROM ticket_types`;
 const selects: Record<Table, string> = {

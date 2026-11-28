@@ -1,5 +1,5 @@
 // Contexto de notificaciones y badge flotante en la esquina inferior derecha del icono.
-import { createContext, useContext, useEffect, useState, useCallback, useRef, type PropsWithChildren } from 'react';
+import { createContext, useContext, useEffect, useState, useCallback, useMemo, useRef, type PropsWithChildren } from 'react';
 import { Text, View } from 'react-native';
 import { usePathname } from 'expo-router';
 import { api } from '../services/api';
@@ -39,7 +39,8 @@ export function NotificationsProvider({ children }: PropsWithChildren) {
     });
     return () => { sequence.current++; unsubUnread(); unsubDomain(); };
   }, [reload]);
-  return <Context.Provider value={{ unread, reload }}>{children}</Context.Provider>;
+  const value = useMemo(() => ({ unread, reload }), [unread, reload]);
+  return <Context.Provider value={value}>{children}</Context.Provider>;
 }
 
 export const useNotifications = () => useContext(Context);

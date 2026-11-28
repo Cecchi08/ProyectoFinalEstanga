@@ -243,12 +243,12 @@ export function setCachedResource<T>(path: string, envelope: Envelope<T>): void 
   });
 }
 
-function invalidateCacheDomains(domains: readonly SyncDomain[]): void {
+function invalidateCacheDomains(domains: readonly SyncDomain[], skipKey: string | null = null): void {
   if (!domains.length) return;
   const set = new Set<SyncDomain>(domains);
   const prefix = `${sessionScope}::`;
   for (const key of Array.from(resourceCache.keys())) {
-    if (!key.startsWith(prefix)) continue;
+    if (!key.startsWith(prefix) || (skipKey && key === skipKey)) continue;
     const path = key.slice(prefix.length);
     const pathDomains = domainsForPath(path);
     if (pathDomains.some((d) => set.has(d))) {
@@ -434,11 +434,13 @@ export function handleApiMutation(path: string, body: unknown, responseData: unk
     domainBumps[domain] = (domainBumps[domain] ?? 0) + 1;
   }
 
-  // Parche inmediato de detalle exacto si la respuesta devuelve el objeto entidad actualizado.
+  // Invalidar listas y recursos afectados preservando el detalle recién parcheado para no provocar refetches redundantes.
+  let patchedDetailKey: string | null = null;
   const detailMatch = /^(\/(?:concerts|artists|proposals|purchases|tickets|admin\/users|admin\/promotions|marketplace\/quotes|marketplace\/reservations|marketplace\/venues|services\/providers|services\/offerings|services\/quotes)\/\d+)(?:\/[a-z-]+)?$/.exec(base);
   if (detailMatch && isObj(responseData)) {
     const detailPath = detailMatch[1];
     const detailKey = cacheKey(detailPath);
+    patchedDetailKey = detailKey;
     const existing = resourceCache.get(detailKey);
     const mergedData =
       existing && isObj(existing.envelope.data)
@@ -451,7 +453,7 @@ export function handleApiMutation(path: string, body: unknown, responseData: unk
     });
   }
 
-  invalidateCacheDomains(affected);
+  invalidateCacheDomains(affected, patchedDetailKey);
   notifyDomains(affected);
 
   // Actualiza línea base de versiones en servidor para evitar un doble reload en el próximo tick.

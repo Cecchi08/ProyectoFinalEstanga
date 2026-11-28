@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { Modal, Platform, Pressable, ScrollView, Text, View } from "react-native";
+import { KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, Text, View } from "react-native";
 import {
   DAYS_SHORT,
   MONTH_NAMES,
@@ -13,12 +13,17 @@ import {
   toArgDateParts,
 } from "../../features/marketplace/time";
 import { Button, Copy, colors, radius, shadows, styles, type, useBento, useFormRegistration } from "./index";
+import { useThemeMode } from "./themeMode";
 
 const HOURS = Array.from({ length: 24 }, (_, i) => String(i).padStart(2, "0"));
 const MINUTES = ["00", "05", "10", "15", "20", "25", "30", "35", "40", "45", "50", "55"];
 
 export type DateTimeMode = "date" | "datetime" | "time";
 
+/**
+ * Selector accesible de fecha y hora adaptado a huso horario de Argentina (dd/mm/aaaa).
+ * Utiliza modal con soporte para atajos de calendario y ajuste teclado en nativo.
+ */
 export function DateTimeField({
   label,
   value,
@@ -40,6 +45,7 @@ export function DateTimeField({
   defaultTime?: string;
   error?: string;
 }) {
+  useThemeMode();
   const { mobile } = useBento();
   const id = useId();
   const [open, setOpen] = useState(false);
@@ -254,6 +260,11 @@ export function DateTimeField({
           animationType="fade"
           onRequestClose={() => setOpen(false)}
         >
+          <KeyboardAvoidingView
+            behavior={Platform.OS === "ios" ? "padding" : "height"}
+            enabled={Platform.OS !== "web"}
+            style={{ flex: 1 }}
+          >
           <View
             style={{
               flex: 1,
@@ -535,6 +546,7 @@ export function DateTimeField({
             </View>
           </View>
         </View>
+        </KeyboardAvoidingView>
       </Modal>
       )}
     </View>

@@ -1,8 +1,15 @@
 import { Router } from 'express';
 import { rateLimit } from 'express-rate-limit';
 import { validateRequest } from '../middlewares/validation.middleware.js';
+import { MysqlRateLimitStore } from '../utils/rate-limit-store.util.js';
 import { emailRequestSchema, loginSchema, oauthExchangeSchema, oauthStartSchema, profileUpdateSchema, refreshSchema, registerSchema, resetSchema, verifySchema } from '../validators/auth.schemas.js';
-export function authRoutes(controller, oauth, authenticate, env) {
+
+/**
+ * Configura las rutas de autenticación tradicional, OAuth 2.0 y gestión de sesión.
+ * Utiliza almacén compartido en MySQL para `express-rate-limit` cuando está disponible en producción
+ * serverless, evitando límites fragmentados por instancia cuando la tabla `rate_limits` está aplicada.
+ */
+export function authRoutes(controller, oauth, authenticate, env, database = null) {
     const router = Router();
     const message = { success: false, error: { code: 'RATE_LIMITED', message: 'Demasiadas solicitudes. Reintentá más tarde.' } };
     // Vercel inyecta X-Forwarded-For/Forwarded: desactivamos esas validaciones de express-rate-limit
@@ -15,8 +22,25 @@ export function authRoutes(controller, oauth, authenticate, env) {
         }
         next();
     });
-    router.use(rateLimit({ windowMs: env.AUTH_RATE_LIMIT_WINDOW_MS, limit: env.AUTH_RATE_LIMIT_MAX, standardHeaders: 'draft-8', legacyHeaders: false, message, validate: proxyValidate }));
-    const sensitive = rateLimit({ windowMs: env.AUTH_RATE_LIMIT_WINDOW_MS, limit: 10, standardHeaders: 'draft-8', legacyHeaders: false, message, validate: proxyValidate });
+    const allowMemoryFallback = env?.NODE_ENV !== 'production' || String(env?.ALLOW_INMEMORY_SECURITY_FALLBACK ?? '').toLowerCase() === 'true';
+    router.use(rateLimit({
+        windowMs: env.AUTH_RATE_LIMIT_WINDOW_MS,
+        limit: env.AUTH_RATE_LIMIT_MAX,
+        standardHeaders: 'draft-8',
+        legacyHeaders: false,
+        store: new MysqlRateLimitStore(database, 'auth', { allowMemoryFallback }),
+        message,
+        validate: proxyValidate,
+    }));
+    const sensitive = rateLimit({
+        windowMs: env.AUTH_RATE_LIMIT_WINDOW_MS,
+        limit: 10,
+        standardHeaders: 'draft-8',
+        legacyHeaders: false,
+        store: new MysqlRateLimitStore(database, 'auth-strict', { allowMemoryFallback }),
+        message,
+        validate: proxyValidate,
+    });
     router.post('/register', sensitive, validateRequest(registerSchema), controller.register);
     router.post('/login', sensitive, validateRequest(loginSchema), controller.login);
     router.post('/refresh', validateRequest(refreshSchema), controller.refresh);
