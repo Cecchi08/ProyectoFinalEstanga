@@ -46,6 +46,14 @@ export const concertSelect = `SELECT c.id, c.organizer_user_id AS organizer_id, 
     c.status, c.published_at, c.created_at, c.updated_at
     FROM concerts c LEFT JOIN cities ci ON ci.id = c.city_id LEFT JOIN provinces p ON p.id = ci.province_id`;
 
+/**
+ * Predicado SQL determinista en UTC para disponibilidad pública de conciertos.
+ * Usa `ends_at` cuando existe y es posterior a `starts_at` (soporta shows en curso/multidía);
+ * en caso contrario toma `starts_at`. Todas las fechas se comparan contra `UTC_TIMESTAMP()`.
+ */
+export const CONCERT_NOT_EXPIRED_SQL =
+    'COALESCE(CASE WHEN c.ends_at IS NOT NULL AND c.ends_at > c.starts_at THEN c.ends_at ELSE NULL END, c.starts_at) > UTC_TIMESTAMP()';
+
 export class ManagementRepository {
     constructor(private readonly connection: PoolConnection) {}
     async rows<T extends Row = Row>(sql: string, params: Value[] = []): Promise<T[]> {
@@ -120,9 +128,9 @@ export class ManagementRepository {
     }
     async concertList(query: ConcertQuery, user?: Principal) {
         const where: string[] = []; const values: Value[] = [];
-        if (!can(user, P.concertsManageAll)) {
-            if (user && can(user, P.concertsManage)) { where.push("(c.status = 'PUBLISHED' OR c.organizer_user_id = ?)"); values.push(user.id); }
-            else where.push("c.status = 'PUBLISHED'");
+        const publicCatalogOnly = Boolean(query.active_only) || (!can(user, P.concertsManageAll) && !query.mine);
+        if (publicCatalogOnly) {
+            where.push(`c.status = 'PUBLISHED' AND ${CONCERT_NOT_EXPIRED_SQL}`);
         }
         if (query.mine && user) { where.push('c.organizer_user_id = ?'); values.push(user.id); }
         for (const [key, column] of [['venue_id', 'c.venue_id'], ['city_id', 'c.city_id'], ['status', 'c.status']] as const) {

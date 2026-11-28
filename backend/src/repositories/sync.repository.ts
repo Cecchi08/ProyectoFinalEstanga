@@ -1,6 +1,7 @@
 import type { PoolConnection, RowDataPacket } from 'mysql2/promise';
 import type { Principal, Value } from '../types/management.types.ts';
 import { PERMISSIONS as P, can } from '../utils/access.util.js';
+import { CONCERT_NOT_EXPIRED_SQL } from './management.repository.ts';
 
 export interface SyncVersionsPayload {
     server_time: string;
@@ -33,20 +34,21 @@ export class SyncRepository {
             `(SELECT CONCAT(COUNT(*), ':', COALESCE(BIT_XOR(CRC32(CONCAT_WS('|', id, name, slug))), 0)) FROM genres) AS genres`,
         );
 
-        // Conciertos visibles para el usuario actual (públicos o propios/admin según permisos).
+        // Conciertos visibles para el usuario actual: la vista pública excluye publicados cuyo período ya finalizó.
+        const activePublicFilter = `c.status = 'PUBLISHED' AND ${CONCERT_NOT_EXPIRED_SQL}`;
         const concertScope = can(user, P.concertsManageAll)
             ? 'TRUE'
             : user && can(user, P.concertsManage)
-              ? `(c.status = 'PUBLISHED' OR c.organizer_user_id = ?)`
-              : `c.status = 'PUBLISHED'`;
+              ? `((${activePublicFilter}) OR c.organizer_user_id = ?)`
+              : activePublicFilter;
         if (!can(user, P.concertsManageAll) && user && can(user, P.concertsManage)) {
             params.push(user.id);
         }
         const concertChildScope = can(user, P.concertsManageAll)
             ? 'TRUE'
             : user && can(user, P.concertsManage)
-              ? `c.status = 'PUBLISHED' OR c.organizer_user_id = ?`
-              : `c.status = 'PUBLISHED'`;
+              ? `(${activePublicFilter}) OR c.organizer_user_id = ?`
+              : activePublicFilter;
         const pushConcertScope = () => {
             if (!can(user, P.concertsManageAll) && user && can(user, P.concertsManage)) {
                 params.push(user.id);
@@ -56,9 +58,11 @@ export class SyncRepository {
         pushConcertScope();
         pushConcertScope();
 
-        // Incluye atributos mutables del recital en el hash para detectar ediciones ocurridas dentro del mismo segundo (`DATETIME` sin microsegundos).
+        // Incluye atributos mutables del recital y conteo vigente en UTC para invalidar cachés cuando un evento vence por reloj.
         columns.push(
             `(SELECT CONCAT(
+                (SELECT COUNT(*) FROM concerts c WHERE ${activePublicFilter}),
+                '|',
                 (SELECT CONCAT(COUNT(*), ':', COALESCE(MAX(c.id), 0), ':', ${ts('MAX(c.updated_at)')}, ':', COALESCE(BIT_XOR(CRC32(CONCAT_WS('|', c.id, c.status, c.title, c.artist_name, COALESCE(c.city_id, ''), COALESCE(c.venue_id, ''), COALESCE(c.venue_name, ''), COALESCE(c.address_line, ''), COALESCE(c.description, ''), COALESCE(c.image_url, ''), ${ts('c.starts_at')}, COALESCE(${ts('c.ends_at')}, ''), ${ts('c.updated_at')}))), 0)) FROM concerts c WHERE ${concertScope}),
                 '|',
                 (SELECT CONCAT(COUNT(*), ':', ${ts('MAX(tt.updated_at)')}, ':', COALESCE(SUM(tt.quantity_sold), 0), ':', COALESCE(SUM(tt.quantity_total), 0), ':', COALESCE(BIT_XOR(CRC32(CONCAT_WS('|', tt.id, tt.price, tt.is_active, tt.quantity_total, tt.quantity_sold))), 0)) FROM ticket_types tt JOIN concerts c ON c.id = tt.concert_id WHERE ${concertChildScope}),
@@ -67,7 +71,7 @@ export class SyncRepository {
                 '|',
                 (SELECT CONCAT(COUNT(*), ':', COALESCE(BIT_XOR(CRC32(CONCAT_WS('|', ca.concert_id, ca.artist_profile_id, ca.billing_order))), 0)) FROM concert_artists ca JOIN concerts c ON c.id = ca.concert_id WHERE ${concertChildScope}),
                 '|',
-                (SELECT CONCAT(COUNT(*), ':', COALESCE(SUM(oi.quantity), 0)) FROM orders o JOIN order_items oi ON oi.order_id = o.id WHERE o.status = 'PENDING' AND o.expires_at > NOW())
+                (SELECT CONCAT(COUNT(*), ':', COALESCE(SUM(oi.quantity), 0)) FROM orders o JOIN order_items oi ON oi.order_id = o.id WHERE o.status = 'PENDING' AND o.expires_at > UTC_TIMESTAMP())
             )) AS concerts`,
         );
 

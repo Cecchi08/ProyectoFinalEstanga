@@ -4,6 +4,7 @@ import {
   Animated,
   AppState,
   Image,
+  KeyboardAvoidingView,
   Modal,
   Platform,
   Pressable,
@@ -20,12 +21,13 @@ import {
   type ViewStyle,
 } from "react-native";
 import Svg, { Circle, Defs, LinearGradient, Line, Path, Rect, Stop } from "react-native-svg";
+import { useKeyboardOverlap } from "../../hooks/useKeyboardState";
 import { getServerNow } from "../../services/http";
 import type { Pagination } from "../../types/api";
 import { fieldError, inferRules, type Rule } from "../../utils/validation";
 import { shouldShowBackToTop } from "./scroll";
 import { colors, onNativePalette, palettes, radius, shadows, type } from "./theme";
-import { useThemeMode } from "./themeMode";
+import { animatedColors, useThemeMode } from "./themeMode";
 import { MoonIcon, SunIcon } from "./icons";
 export { colors, fonts, radius, shadows, space, type } from "./theme";
 export { DateTimeField, type DateTimeMode } from "./DateTimeField";
@@ -216,6 +218,8 @@ onNativePalette(() => {
 import { useReducedMotion } from "../../hooks/useReducedMotion";
 
 type Focusable = { setAttribute(name: string, value: string): void; focus(options?: { preventScroll?: boolean }): void };
+const PageScrollContext = createContext<{ scrollToTarget(target: unknown): void } | null>(null);
+const AnimatedTextInput = Animated.createAnimatedComponent(TextInput);
 
 export function BackToTop({ onPress }: { onPress(): void }) {
   return (
@@ -245,6 +249,11 @@ export function BackToTop({ onPress }: { onPress(): void }) {
   );
 }
 
+/**
+ * Contenedor estándar de página con scroll, transición suave de tema, protección de teclado
+ * multiplataforma (`KeyboardAvoidingView` en iOS + compensación dinámica por solapamiento real
+ * en Android sin doble relleno) y desplazamiento automático hacia el campo enfocado.
+ */
 export function Page({
   title,
   subtitle,
@@ -253,11 +262,29 @@ export function Page({
   children,
 }: PropsWithChildren<{ title: string; subtitle?: string; eyebrow?: string; actions?: ReactNode }>) {
   useThemeMode();
+  const pageContainer = useRef<View>(null);
   const scroller = useRef<ScrollView>(null);
   const header = useRef<View>(null);
   const [showTop, setShowTop] = useState(false);
   const reduceMotion = useReducedMotion();
+  const { keyboardVisible, overlap } = useKeyboardOverlap(pageContainer);
   const { compact, mobile } = useBento();
+  const scrollToTarget = useCallback((target: unknown) => {
+    if (Platform.OS === "web" || !target) return;
+    const run = () => {
+      const responder = scroller.current as unknown as {
+        scrollResponderScrollNativeHandleToKeyboard?: (node: unknown, offset: number, preventNegative?: boolean) => void;
+      } | null;
+      try {
+        responder?.scrollResponderScrollNativeHandleToKeyboard?.(target, 112, true);
+      } catch {
+        // Algunos entornos virtuales de test no implementan handle nativo de scroll.
+      }
+    };
+    const t = setTimeout(run, Platform.OS === "android" ? 180 : 60);
+    return () => clearTimeout(t);
+  }, []);
+  const scrollApi = useMemo(() => ({ scrollToTarget }), [scrollToTarget]);
   const backToTop = () => {
     scroller.current?.scrollTo({ y: 0, animated: !reduceMotion });
     // El botón desaparece arriba: mueve el foco al título de la página en lugar de perderlo.
@@ -267,54 +294,65 @@ export function Page({
       node.focus({ preventScroll: true });
     }
   };
+  const extraBottom = Platform.OS === "android" && keyboardVisible ? overlap + 24 : 0;
   return (
-    <View style={{ flex: 1, backgroundColor: colors.bg }}>
-      <ScrollView
-        ref={scroller}
-        style={{ flex: 1 }}
-        keyboardShouldPersistTaps="handled"
-        automaticallyAdjustKeyboardInsets
-        contentContainerStyle={[
-          styles.page,
-          compact ? { paddingHorizontal: 14, paddingTop: 18, gap: 12 } : mobile ? { paddingHorizontal: 16, paddingTop: 20, gap: 16 } : null,
-        ]}
-        scrollEventThrottle={32}
-        onScroll={(event) => setShowTop(shouldShowBackToTop(event.nativeEvent.contentOffset.y))}
-      >
-        <View
-          ref={header}
-          style={{
-            flexDirection: mobile ? "column" : "row",
-            justifyContent: "space-between",
-            alignItems: mobile ? "flex-start" : "flex-end",
-            gap: 12,
-            paddingBottom: 14,
-            borderBottomWidth: 1,
-            borderColor: colors.border,
-          }}
+    <PageScrollContext.Provider value={scrollApi}>
+      <Animated.View ref={pageContainer} style={{ flex: 1, backgroundColor: animatedColors.bg }}>
+        <KeyboardAvoidingView
+          behavior={Platform.OS === "ios" ? "padding" : undefined}
+          enabled={Platform.OS === "ios"}
+          style={{ flex: 1 }}
         >
-          <View style={{ gap: 4, flexShrink: 1, minWidth: 0, maxWidth: "100%" }}>
-            <View aria-hidden style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-              <View style={{ width: 8, height: 8, borderRadius: radius.pill, backgroundColor: colors.primary }} />
-              <Text style={{ color: colors.accentText, fontSize: 12, lineHeight: 16, fontWeight: "700", letterSpacing: 0.8, textTransform: "uppercase" }}>
-                {eyebrow}
-              </Text>
-            </View>
-            <Text accessibilityRole="header" style={[styles.title, !mobile && type.hero, compact && { fontSize: 22, lineHeight: 28 }]}>
-              {title}
-            </Text>
-            {subtitle && (
-              <Text style={[styles.muted, { fontSize: 14, lineHeight: 20, maxWidth: 680 }]}>
-                {subtitle}
-              </Text>
-            )}
-          </View>
-          {actions ? <View style={[styles.row, { flexShrink: 1 }]}>{actions}</View> : null}
-        </View>
-        {children}
-      </ScrollView>
-      {showTop && <BackToTop onPress={backToTop} />}
-    </View>
+          <ScrollView
+            ref={scroller}
+            style={{ flex: 1 }}
+            keyboardShouldPersistTaps="handled"
+            keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"}
+            automaticallyAdjustKeyboardInsets
+            contentContainerStyle={[
+              styles.page,
+              compact ? { paddingHorizontal: 14, paddingTop: 18, gap: 12 } : mobile ? { paddingHorizontal: 16, paddingTop: 20, gap: 16 } : null,
+              extraBottom > 0 ? { paddingBottom: 96 + extraBottom } : null,
+            ]}
+            scrollEventThrottle={32}
+            onScroll={(event) => setShowTop(shouldShowBackToTop(event.nativeEvent.contentOffset.y))}
+          >
+            <Animated.View
+              ref={header}
+              style={{
+                flexDirection: mobile ? "column" : "row",
+                justifyContent: "space-between",
+                alignItems: mobile ? "flex-start" : "flex-end",
+                gap: 12,
+                paddingBottom: 14,
+                borderBottomWidth: 1,
+                borderColor: animatedColors.border,
+              }}
+            >
+              <View style={{ gap: 4, flexShrink: 1, minWidth: 0, maxWidth: "100%" }}>
+                <View aria-hidden style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                  <View style={{ width: 8, height: 8, borderRadius: radius.pill, backgroundColor: colors.primary }} />
+                  <Text style={{ color: colors.accentText, fontSize: 12, lineHeight: 16, fontWeight: "700", letterSpacing: 0.8, textTransform: "uppercase" }}>
+                    {eyebrow}
+                  </Text>
+                </View>
+                <Animated.Text accessibilityRole="header" style={[styles.title, { color: animatedColors.text }, !mobile && type.hero, compact && { fontSize: 22, lineHeight: 28 }]}>
+                  {title}
+                </Animated.Text>
+                {subtitle && (
+                  <Animated.Text style={[styles.muted, { color: animatedColors.muted, fontSize: 14, lineHeight: 20, maxWidth: 680 }]}>
+                    {subtitle}
+                  </Animated.Text>
+                )}
+              </View>
+              {actions ? <View style={[styles.row, { flexShrink: 1 }]}>{actions}</View> : null}
+            </Animated.View>
+            {children}
+          </ScrollView>
+        </KeyboardAvoidingView>
+        {showTop && (Platform.OS === "web" || !keyboardVisible) && <BackToTop onPress={backToTop} />}
+      </Animated.View>
+    </PageScrollContext.Provider>
   );
 }
 
@@ -339,11 +377,19 @@ export function Card({
       : variant === "subtle"
         ? styles.cardSubtle
         : styles.card;
+  const animatedBg =
+    variant === "featured"
+      ? animatedColors.featuredBg
+      : variant === "subtle"
+        ? animatedColors.surfaceAlt
+        : animatedColors.surface;
+  const animatedBorder = variant === "featured" ? animatedColors.featuredBorder : animatedColors.border;
   return (
-    <View
+    <Animated.View
       {...bentoCardData}
       style={[
         base,
+        { backgroundColor: animatedBg, borderColor: animatedBorder },
         mobile && !flush ? { padding: 16 } : null,
         compact && !flush ? { padding: 14 } : null,
         flush ? { padding: 0, overflow: "hidden" } : null,
@@ -351,7 +397,7 @@ export function Card({
       ]}
     >
       {children}
-    </View>
+    </Animated.View>
   );
 }
 
@@ -388,9 +434,9 @@ export function SectionHeader({
         <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
           <View aria-hidden style={{ width: 4, height: 16, borderRadius: radius.pill, backgroundColor: colors.primary }} />
           {icon ? <View aria-hidden>{icon}</View> : null}
-          <Text style={styles.heading}>{title}</Text>
+          <Animated.Text style={[styles.heading, { color: animatedColors.text }]}>{title}</Animated.Text>
         </View>
-        {subtitle ? <Text style={styles.muted}>{subtitle}</Text> : null}
+        {subtitle ? <Animated.Text style={[styles.muted, { color: animatedColors.muted }]}>{subtitle}</Animated.Text> : null}
       </View>
       {action}
     </View>
@@ -690,19 +736,20 @@ export function Copy({
   style?: StyleProp<TextStyle>;
 }>) {
   useThemeMode();
+  const dynamicColor = color ? { color } : { color: strong ? animatedColors.text : muted ? animatedColors.muted : animatedColors.text };
   return (
-    <Text
+    <Animated.Text
       style={[
         muted ? styles.muted : styles.text,
         size ? type[size] : null,
-        strong ? { fontWeight: "700", color: colors.text } : null,
+        strong ? { fontWeight: "700" } : null,
         weight ? { fontWeight: weight } : null,
-        color ? { color } : null,
+        dynamicColor,
         style,
       ]}
     >
       {children}
-    </Text>
+    </Animated.Text>
   );
 }
 
@@ -943,6 +990,7 @@ export function Field({
 }: TextInputProps & { label: string; required?: boolean; rules?: Rule[]; error?: string; action?: ReactNode }) {
   useThemeMode();
   const form = useContext(FormContext);
+  const pageScroll = useContext(PageScrollContext);
   const id = useId();
   const [focused, setFocused] = useState(false);
   const [touched, setTouched] = useState(false);
@@ -962,7 +1010,7 @@ export function Field({
           : { position: "relative", width: "100%", justifyContent: "center" }
       }
     >
-      <TextInput
+      <AnimatedTextInput
         accessibilityLabel={label}
         aria-required={required || undefined}
         aria-invalid={message ? true : undefined}
@@ -974,6 +1022,7 @@ export function Field({
         secureTextEntry={isPassword ? !showPassword : props.secureTextEntry}
         onFocus={(event) => {
           setFocused(true);
+          pageScroll?.scrollToTarget(event.target);
           props.onFocus?.(event);
         }}
         onBlur={(event) => {
@@ -983,9 +1032,10 @@ export function Field({
         }}
         style={[
           styles.input,
+          { backgroundColor: animatedColors.surfaceAlt, color: animatedColors.text },
           isPassword ? { paddingRight: 44 } : null,
           props.multiline ? { minHeight: 84, textAlignVertical: "top" } : null,
-          message ? { borderColor: colors.dangerBorder } : null,
+          message ? { borderColor: colors.dangerBorder } : !focused ? { borderColor: animatedColors.borderStrong } : null,
           focused && { borderColor: message ? colors.dangerBorder : colors.focus, boxShadow: shadows.focus },
           props.style,
         ]}
@@ -1738,6 +1788,11 @@ export function ConfirmModal({
         if (!busy) onClose();
       }}
     >
+      <KeyboardAvoidingView
+        behavior={Platform.OS === "ios" ? "padding" : "height"}
+        enabled={Platform.OS !== "web"}
+        style={{ flex: 1 }}
+      >
       <View
         style={{
           flex: 1,
@@ -1747,29 +1802,29 @@ export function ConfirmModal({
           padding: 18,
         }}
       >
-        <View
+        <Animated.View
           accessibilityRole="alert"
           style={{
             width: "100%",
             maxWidth: 540,
             maxHeight: "88%",
-            backgroundColor: colors.surface,
+            backgroundColor: animatedColors.surface,
             borderRadius: radius.xl,
             borderWidth: 1,
-            borderColor: colors.borderStrong,
+            borderColor: animatedColors.borderStrong,
             padding: 20,
             gap: 14,
             boxShadow: shadows.card,
           }}
         >
           <View style={{ gap: 4 }}>
-            <Text style={styles.heading}>{title}</Text>
-            {subtitle ? <Text style={styles.muted}>{subtitle}</Text> : null}
+            <Animated.Text style={[styles.heading, { color: animatedColors.text }]}>{title}</Animated.Text>
+            {subtitle ? <Animated.Text style={[styles.muted, { color: animatedColors.muted }]}>{subtitle}</Animated.Text> : null}
           </View>
-          <ScrollView style={{ flexGrow: 0 }} contentContainerStyle={{ gap: 10 }}>
+          <ScrollView style={{ flexGrow: 0 }} contentContainerStyle={{ gap: 10 }} keyboardShouldPersistTaps="handled">
             {children}
           </ScrollView>
-          <View style={[styles.row, { justifyContent: "flex-end", paddingTop: 6, borderTopWidth: 1, borderColor: colors.border }]}>
+          <Animated.View style={[styles.row, { justifyContent: "flex-end", paddingTop: 6, borderTopWidth: 1, borderColor: animatedColors.border }]}>
             <Pressable
               accessibilityRole="button"
               disabled={busy}
@@ -1818,9 +1873,10 @@ export function ConfirmModal({
                 </Text>
               </Pressable>
             ) : null}
-          </View>
-        </View>
+          </Animated.View>
+        </Animated.View>
       </View>
+      </KeyboardAvoidingView>
     </Modal>
   );
 }

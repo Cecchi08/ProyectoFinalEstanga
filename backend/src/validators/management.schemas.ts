@@ -60,6 +60,8 @@ export const concertQuerySchema = z.strictObject({
     status: z.enum(['DRAFT', 'PUBLISHED', 'CANCELLED', 'FINISHED']).optional(),
     date_from: date.optional(), date_to: date.optional(),
     mine: z.enum(['true', 'false']).transform(v => v === 'true').optional(),
+    // Cuando es true (ej. cartelera pública incluso para roles admin), oculta conciertos vencidos o no publicados.
+    active_only: z.enum(['true', 'false']).transform(v => v === 'true').optional(),
 }).refine(q => !q.date_from || !q.date_to || q.date_from <= q.date_to, 'Rango de fechas inválido.')
     .refine(q => q.min_price === undefined || q.max_price === undefined || q.min_price <= q.max_price, 'Rango de precios inválido.');
 export const catalogQuerySchema = z.strictObject({ ...pagination, q: name(180).optional() });

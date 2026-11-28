@@ -26,9 +26,10 @@ import {
 import { Select } from "../../components/ui/Select";
 import { useDebouncedValue } from "../../hooks/useDebouncedValue";
 import { useResource } from "../../hooks/useResource";
-import { query } from "../../services/http";
+import { getServerNow, query } from "../../services/http";
 import type { Concert } from "../../types/api";
 import { fromArgDateTimeToUtcIso, toArgDateParts } from "../marketplace/time";
+import { concertEffectiveEndMs, isConcertAvailableInCatalog } from "./availability";
 import { lineup, place } from "./ConcertDetail";
 
 const PRICE = /^\d+(\.\d{1,2})?$/;
@@ -256,10 +257,39 @@ export default function ConcertList({
         ...(mode === "organizer"
           ? { mine: "true" }
           : mode === "discover"
-            ? { status: "PUBLISHED" }
+            ? { status: "PUBLISHED", active_only: "true" }
             : {}),
       }),
   );
+  const [nowMs, setNowMs] = useState(() => getServerNow());
+  const rawConcerts = resource.result?.data;
+  // En cartelera pública filtramos de inmediato cualquier item en caché SWR cuya vigencia haya expirado
+  // y programamos actualización silenciosa justo cuando vence el próximo concierto visible.
+  const visibleConcerts = useMemo(() => {
+    if (!rawConcerts) return [];
+    if (mode !== "discover") return rawConcerts;
+    return rawConcerts.filter((item) => isConcertAvailableInCatalog(item, nowMs));
+  }, [mode, rawConcerts, nowMs]);
+
+  useEffect(() => {
+    if (mode !== "discover" || !rawConcerts?.length) return;
+    const currentNow = getServerNow();
+    setNowMs(currentNow);
+    const hasExpiredInCache = rawConcerts.some((item) => !isConcertAvailableInCatalog(item, currentNow));
+    if (hasExpiredInCache) {
+      void resource.reload({ silent: true, bypassCache: true });
+      return;
+    }
+    const nextExpiry = Math.min(
+      ...rawConcerts.map((item) => Math.max(0, concertEffectiveEndMs(item) - currentNow)),
+    );
+    if (!Number.isFinite(nextExpiry) || nextExpiry > 3_600_000) return;
+    const timer = setTimeout(() => {
+      setNowMs(getServerNow());
+      void resource.reload({ silent: true, bypassCache: true });
+    }, Math.min(nextExpiry + 250, 3_600_000));
+    return () => clearTimeout(timer);
+  }, [mode, rawConcerts, resource.reload]);
   const totalPages = resource.result?.pagination?.total_pages;
   useEffect(() => {
     if (totalPages !== undefined && totalPages >= 1 && page > totalPages) {
@@ -488,7 +518,7 @@ export default function ConcertList({
       )}
       <ResourceState
         {...resource}
-        empty={!resource.loading && resource.result?.data.length === 0}
+        empty={!resource.loading && visibleConcerts.length === 0}
         emptyMessage={
           hasActiveFilters
             ? "No encontramos conciertos que coincidan con los filtros aplicados."
@@ -498,12 +528,12 @@ export default function ConcertList({
         skeleton="card"
       />
       <BentoGrid>
-        {resource.result?.data.map((concert, index) => (
+        {visibleConcerts.map((concert, index) => (
           <ConcertCard
             key={concert.id}
             concert={concert}
             manage={mode !== "discover"}
-            featured={index === 0 && (resource.result?.data.length ?? 0) > 1}
+            featured={index === 0 && visibleConcerts.length > 1}
           />
         ))}
       </BentoGrid>

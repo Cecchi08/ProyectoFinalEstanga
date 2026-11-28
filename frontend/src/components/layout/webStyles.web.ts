@@ -11,6 +11,14 @@ const variables = (theme: ThemeName) =>
 const css = `
 :root, :root[data-theme="dark"] { ${variables("dark")} color-scheme: dark; }
 :root[data-theme="light"] { ${variables("light")} color-scheme: light; }
+:root[data-theme-transitioning="true"],
+:root[data-theme-transitioning="true"] body,
+:root[data-theme-transitioning="true"] * {
+  transition: background-color 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    color 200ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 240ms cubic-bezier(0.22, 1, 0.36, 1) !important;
+}
 html, body {
   background-color: var(--venti-bg);
   font-family: "Geist", "Inter", "Manrope", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;

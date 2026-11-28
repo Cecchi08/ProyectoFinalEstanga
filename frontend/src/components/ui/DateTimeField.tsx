@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, Text, View } from "react-native";
+import { Animated, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, Text, View } from "react-native";
 import {
   DAYS_SHORT,
   MONTH_NAMES,
@@ -13,7 +13,7 @@ import {
   toArgDateParts,
 } from "../../features/marketplace/time";
 import { Button, Copy, colors, radius, shadows, styles, type, useBento, useFormRegistration } from "./index";
-import { useThemeMode } from "./themeMode";
+import { animatedColors, useThemeMode } from "./themeMode";
 
 const HOURS = Array.from({ length: 24 }, (_, i) => String(i).padStart(2, "0"));
 const MINUTES = ["00", "05", "10", "15", "20", "25", "30", "35", "40", "45", "50", "55"];
@@ -274,18 +274,18 @@ export function DateTimeField({
               padding: mobile ? 0 : 20,
             }}
           >
-          <View
+          <Animated.View
             style={{
               width: "100%",
               maxWidth: mobile ? "100%" : 520,
               maxHeight: mobile ? "90%" : "86%",
-              backgroundColor: colors.surface,
+              backgroundColor: animatedColors.surface,
               borderTopLeftRadius: radius.xl,
               borderTopRightRadius: radius.xl,
               borderBottomLeftRadius: mobile ? 0 : radius.xl,
               borderBottomRightRadius: mobile ? 0 : radius.xl,
               borderWidth: 1,
-              borderColor: colors.borderStrong,
+              borderColor: animatedColors.borderStrong,
               padding: mobile ? 16 : 22,
               gap: 12,
               boxShadow: shadows.card,
@@ -544,7 +544,7 @@ export function DateTimeField({
                 onPress={() => applySelection(draftDate, draftHour, draftMinute, true)}
               />
             </View>
-          </View>
+          </Animated.View>
         </View>
         </KeyboardAvoidingView>
       </Modal>

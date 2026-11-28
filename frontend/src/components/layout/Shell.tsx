@@ -2,6 +2,7 @@
 import { Redirect, Slot, router, usePathname } from "expo-router";
 import { useEffect, useState, type PropsWithChildren, type ReactNode } from "react";
 import {
+  Animated,
   BackHandler,
   Platform,
   Pressable,
@@ -11,6 +12,7 @@ import {
   useWindowDimensions,
 } from "react-native";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
+import { useKeyboardState } from "../../hooks/useKeyboardState";
 import { useAuth } from "../../contexts/AuthContext";
 import { PreferencesProvider } from "../../contexts/PreferencesContext";
 import { NotificationsProvider, NotificationBadge } from "../../contexts/NotificationsContext";
@@ -24,7 +26,7 @@ import {
   type Role,
 } from "../../types/api";
 import { colors, Copy, fonts, Page, radius, ResourceState, shadows, ThemeToggle } from "../ui";
-import { useThemeMode } from "../ui/themeMode";
+import { animatedColors, useThemeMode } from "../ui/themeMode";
 import { ArrowBackIcon, BellIcon, CartIcon, RouteIcon } from "../ui/icons";
 import { VentiIsotype } from "../ui/logo";
 
@@ -195,6 +197,7 @@ export default function Shell() {
   const assignableRoles: Role[] = auth.roles.filter((r) => r !== "GUEST");
   const links = linksForRole(activeRole, staff);
   const insets = useSafeAreaInsets();
+  const { keyboardVisible } = useKeyboardState();
 
   // Rutas raíz donde no se debe mostrar el botón flotante de retorno.
   // /notifications permite retornar fluidamente a la pantalla desde donde se abrió la campana.
@@ -212,7 +215,8 @@ export default function Shell() {
     "/staff",
   ];
   const isRoot = rootPaths.includes(path);
-  const showFloatingBack = !isRoot;
+  // En nativo ocultamos el botón flotante mientras el teclado está abierto para que no tape botones del formulario.
+  const showFloatingBack = !isRoot && (Platform.OS === "web" || !keyboardVisible);
   const fallbackParent = (currentPath: string): string => {
     if (currentPath.startsWith("/tickets/")) return "/tickets";
     if (currentPath.startsWith("/purchases/")) return "/purchases";
@@ -369,54 +373,57 @@ export default function Shell() {
   return (
     <PreferencesProvider key={auth.user.id}>
       <NotificationsProvider>
+        <Animated.View style={{ flex: 1, backgroundColor: animatedColors.bg }}>
         <SafeAreaView
           style={{
             flex: 1,
-            backgroundColor: colors.bg,
+            backgroundColor: "transparent",
             flexDirection: desktop ? "row" : "column",
             overflow: "hidden",
           }}
         >
           {/* Navegación lateral persistente en pantallas de escritorio */}
           {desktop && (
-            <ScrollView
+            <Animated.View
               style={{
                 width: 220,
                 flexGrow: 0,
                 flexShrink: 0,
-                backgroundColor: colors.surface,
+                backgroundColor: animatedColors.surface,
                 borderRightWidth: 1,
-                borderColor: colors.border,
+                borderColor: animatedColors.border,
               }}
             >
-              <View
-                style={{
-                  flexDirection: "row",
-                  alignItems: "center",
-                  gap: 10,
-                  paddingHorizontal: 18,
-                  paddingTop: 24,
-                  paddingBottom: 16,
-                  borderBottomWidth: 1,
-                  borderColor: colors.border,
-                }}
-              >
-                <VentiIsotype size={32} />
-                <View style={{ gap: 1, flex: 1 }}>
-                  <Text style={{ color: colors.text, fontSize: 19, fontWeight: "800", letterSpacing: 2.2, fontFamily: fonts.display }}>
-                    VENTI
-                  </Text>
-                </View>
-              </View>
-              {roleSelector}
-              {renderMenuList(links, true)}
-              {desktopSessionFooter}
-            </ScrollView>
+              <ScrollView style={{ flex: 1 }}>
+                <Animated.View
+                  style={{
+                    flexDirection: "row",
+                    alignItems: "center",
+                    gap: 10,
+                    paddingHorizontal: 18,
+                    paddingTop: 24,
+                    paddingBottom: 16,
+                    borderBottomWidth: 1,
+                    borderColor: animatedColors.border,
+                  }}
+                >
+                  <VentiIsotype size={32} />
+                  <View style={{ gap: 1, flex: 1 }}>
+                    <Animated.Text style={{ color: animatedColors.text, fontSize: 19, fontWeight: "800", letterSpacing: 2.2, fontFamily: fonts.display }}>
+                      VENTI
+                    </Animated.Text>
+                  </View>
+                </Animated.View>
+                {roleSelector}
+                {renderMenuList(links, true)}
+                {desktopSessionFooter}
+              </ScrollView>
+            </Animated.View>
           )}
 
           {/* Encabezado superior en dispositivos móviles */}
           {!desktop && (
-            <View
+            <Animated.View
               style={{
                 flexDirection: "row",
                 alignItems: "center",
@@ -424,8 +431,8 @@ export default function Shell() {
                 paddingHorizontal: 12,
                 paddingVertical: 8,
                 borderBottomWidth: 1,
-                borderColor: colors.border,
-                backgroundColor: colors.surface,
+                borderColor: animatedColors.border,
+                backgroundColor: animatedColors.surface,
                 minWidth: 0,
                 gap: 8,
               }}
@@ -450,11 +457,11 @@ export default function Shell() {
                     {drawerOpen ? "✕" : "☰"}
                   </Text>
                 </Pressable>
-                <View style={{ flexDirection: "row", alignItems: "center", gap: 8, minWidth: 0, flexShrink: 1 }}>
+                  <View style={{ flexDirection: "row", alignItems: "center", gap: 8, minWidth: 0, flexShrink: 1 }}>
                   <VentiIsotype size={24} />
-                  <Text numberOfLines={1} style={{ color: colors.text, fontSize: 16, fontWeight: "800", letterSpacing: 1.6, fontFamily: fonts.display }}>
+                  <Animated.Text numberOfLines={1} style={{ color: animatedColors.text, fontSize: 16, fontWeight: "800", letterSpacing: 1.6, fontFamily: fonts.display }}>
                     VENTI
-                  </Text>
+                  </Animated.Text>
                 </View>
               </View>
 
@@ -529,7 +536,7 @@ export default function Shell() {
                   <CartIcon size={18} color={path.startsWith("/purchases") ? colors.accent : colors.text} />
                 </Pressable>
               </View>
-            </View>
+            </Animated.View>
           )}
 
           {/* Área principal del contenido */}
@@ -550,17 +557,17 @@ export default function Shell() {
                 flexDirection: "row",
               }}
             >
-              <View
+              <Animated.View
                 style={{
                   width: Math.min(300, Math.max(236, width - 44)),
                   height: "100%",
-                  backgroundColor: colors.surface,
+                  backgroundColor: animatedColors.surface,
                   borderRightWidth: 1,
-                  borderColor: colors.borderStrong,
+                  borderColor: animatedColors.borderStrong,
                   boxShadow: shadows.card,
                 }}
               >
-                <View
+                <Animated.View
                   style={{
                     flexDirection: "row",
                     alignItems: "center",
@@ -568,15 +575,15 @@ export default function Shell() {
                     paddingHorizontal: 16,
                     paddingVertical: 14,
                     borderBottomWidth: 1,
-                    borderColor: colors.border,
+                    borderColor: animatedColors.border,
                   }}
                 >
                   <View style={{ flexDirection: "row", alignItems: "center", gap: 10, minWidth: 0, flex: 1 }}>
                     <VentiIsotype size={28} />
                     <View style={{ minWidth: 0, flex: 1 }}>
-                      <Text numberOfLines={1} style={{ color: colors.text, fontSize: 16, fontWeight: "800", letterSpacing: 1.6, fontFamily: fonts.display }}>
+                      <Animated.Text numberOfLines={1} style={{ color: animatedColors.text, fontSize: 16, fontWeight: "800", letterSpacing: 1.6, fontFamily: fonts.display }}>
                         VENTI
-                      </Text>
+                      </Animated.Text>
                     </View>
                   </View>
                   <Pressable
@@ -598,7 +605,7 @@ export default function Shell() {
                       ✕
                     </Text>
                   </Pressable>
-                </View>
+                </Animated.View>
                 <ScrollView style={{ flex: 1 }} showsVerticalScrollIndicator={false}>
                   {roleSelector}
                   {/* Se muestran todas las rutas disponibles en el menú lateral */}
@@ -606,7 +613,7 @@ export default function Shell() {
                 {renderMenuList(links.filter((link) => link.path !== "/notifications"), false)}
                   {mobileDrawerFooter}
                 </ScrollView>
-              </View>
+              </Animated.View>
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel="Cerrar menú tocando fuera"
@@ -656,6 +663,7 @@ export default function Shell() {
             </Pressable>
           )}
         </SafeAreaView>
+        </Animated.View>
       </NotificationsProvider>
     </PreferencesProvider>
   );

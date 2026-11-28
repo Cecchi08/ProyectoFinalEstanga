@@ -32,9 +32,9 @@ export class RecommendationsRepository {
             JOIN (SELECT t.concert_id, MAX(t.status = 'USED') AS attended ${validTickets} GROUP BY t.concert_id) owned ON owned.concert_id = c.id
             WHERE c.status IN ('PUBLISHED', 'FINISHED') ORDER BY c.id`, [userId]);
     }
-    // Conciertos futuros publicados para los que el usuario todavía no compró entrada.
+    // Conciertos futuros publicados para los que el usuario todavía no compró entrada (comparación estricta en UTC).
     candidates(userId: string): Promise<ConcertRow[]> {
-        return this.management.rows<ConcertRow>(`${concertSelect} WHERE c.status = 'PUBLISHED' AND c.starts_at > NOW()
+        return this.management.rows<ConcertRow>(`${concertSelect} WHERE c.status = 'PUBLISHED' AND c.starts_at > UTC_TIMESTAMP()
             AND NOT EXISTS (SELECT 1 ${validTickets} AND t.concert_id = c.id)
             ORDER BY c.starts_at, c.id`, [userId]);
     }

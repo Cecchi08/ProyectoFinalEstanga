@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from "react";
-import { KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, Text, View } from "react-native";
+import { Animated, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, Text, View } from "react-native";
 import { useDebouncedValue } from "../../hooks/useDebouncedValue";
 import { useResource } from "../../hooks/useResource";
 import { api } from "../../services/api";
 import { ApiError } from "../../services/http";
 import { domainsForPath, subscribeDomains } from "../../services/syncEngine";
 import { Button, Copy, Field, Pager, ResourceState, colors, radius, shadows, styles, useBento } from "./index";
-import { useThemeMode } from "./themeMode";
+import { animatedColors, useThemeMode } from "./themeMode";
 
 type SelectItem = { id: string | number; name?: string } & Record<string, unknown>;
 
@@ -294,18 +294,18 @@ export function Select<Item extends SelectItem = SelectItem>({
               padding: mobile ? 0 : 20,
             }}
           >
-            <View
+            <Animated.View
               style={{
                 width: "100%",
                 maxWidth: mobile ? "100%" : 560,
                 maxHeight: mobile ? "85%" : "80%",
-                backgroundColor: colors.surface,
+                backgroundColor: animatedColors.surface,
                 borderTopLeftRadius: radius.xl,
                 borderTopRightRadius: radius.xl,
                 borderBottomLeftRadius: mobile ? 0 : radius.xl,
                 borderBottomRightRadius: mobile ? 0 : radius.xl,
                 borderWidth: 1,
-                borderColor: colors.borderStrong,
+                borderColor: animatedColors.borderStrong,
                 padding: mobile ? 16 : 22,
                 gap: 12,
                 boxShadow: shadows.card,
@@ -366,7 +366,7 @@ export function Select<Item extends SelectItem = SelectItem>({
               </ScrollView>
 
               <Pager pagination={resource.result?.pagination} onPage={setPage} />
-            </View>
+            </Animated.View>
           </View>
           </KeyboardAvoidingView>
         </Modal>
