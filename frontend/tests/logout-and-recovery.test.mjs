@@ -5,7 +5,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import ts from 'typescript';
-import { HttpClient } from '../src/services/http.ts';
+import { HttpClient, normalizeApiBase } from '../src/services/http.ts';
 import {
   getCachedResource,
   setCachedResource,
@@ -641,4 +641,61 @@ test('PRUEBAS E2E 1, 2, 4, 5, 6, 7, 9 y 10: flujo completo de logout, historial,
     await browser.close();
     server.close();
   }
+});
+
+test('PRUEBA 10, 11 y 12 (EAS preview, resolución de EXPO_PUBLIC_API_URL, login preview y artefactos web)', async () => {
+  const easConfig = JSON.parse(fs.readFileSync(path.join(FRONTEND_ROOT, 'eas.json'), 'utf8'));
+  const appConfig = JSON.parse(fs.readFileSync(path.join(FRONTEND_ROOT, 'app.json'), 'utf8'));
+
+  assert.equal(easConfig.build.preview.channel, 'preview');
+  assert.equal(easConfig.build.preview.environment, 'preview');
+  assert.equal(easConfig.build.preview.env.EXPO_PUBLIC_API_URL, 'https://proyecto-final-estanga.vercel.app');
+  assert.equal(appConfig.expo.version, '1.0.0');
+  assert.equal(appConfig.expo.runtimeVersion.policy, 'appVersion');
+  assert.equal(appConfig.expo.updates.enabled, true);
+  assert.equal(appConfig.expo.updates.url, 'https://u.expo.dev/2f344811-5556-421e-aa91-60d4dfed8f7e');
+
+  const expectedApi = easConfig.build.preview.env.EXPO_PUBLIC_API_URL;
+  // Nativo Android APK: currentHost vacío debe conservar la URL del backend Vercel.
+  assert.equal(normalizeApiBase(expectedApi, 'http://localhost:3000', ''), expectedApi);
+  // Web alojada en Vercel frontend: distinto origen debe conservar la URL del backend Vercel.
+  assert.equal(normalizeApiBase(expectedApi, 'http://localhost:3000', 'proyectofinalestanga-frontend.vercel.app'), expectedApi);
+  // Ausencia de variable en EAS Update (causa del incidente OTA) cae a localhost:3000.
+  assert.equal(normalizeApiBase(undefined, 'http://localhost:3000', ''), 'http://localhost:3000');
+
+  // Login usando la URL resuelta del perfil preview.
+  let requestedUrl = '';
+  const previewClient = new HttpClient(
+    normalizeApiBase(expectedApi, 'http://localhost:3000', ''),
+    memoryStorage(),
+    async (url) => {
+      requestedUrl = String(url);
+      return new Response(
+        JSON.stringify({
+          success: true,
+          data: {
+            user: { id: 'u-prev', email: 'preview@venti.app' },
+            roles: ['COMPRADOR'],
+            accessToken: 'acc-prev',
+            refreshToken: 'p'.repeat(64),
+          },
+        }),
+        { status: 200 },
+      );
+    },
+  );
+  const res = await previewClient.request('/auth/login', {
+    method: 'POST',
+    body: { email: 'preview@venti.app', password: 'Password123!' },
+    auth: false,
+  });
+  await previewClient.accept(res.data);
+  assert.equal(requestedUrl, 'https://proyecto-final-estanga.vercel.app/auth/login');
+  assert.equal(previewClient.hasSession(), true);
+
+  // Verificación de exportación web (frontend/dist).
+  assert.ok(fs.existsSync(path.join(DIST_DIR, 'index.html')), 'dist/index.html debe existir');
+  assert.ok(fs.existsSync(path.join(DIST_DIR, 'metadata.json')), 'dist/metadata.json debe existir');
+  const webJsDir = path.join(DIST_DIR, '_expo', 'static', 'js', 'web');
+  assert.ok(fs.existsSync(webJsDir) && fs.readdirSync(webJsDir).some((f) => f.startsWith('entry-') && f.endsWith('.js')));
 });

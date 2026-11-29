@@ -2,6 +2,7 @@
 import { Slot, router, usePathname } from "expo-router";
 import { useEffect, useState, type PropsWithChildren, type ReactNode } from "react";
 import {
+  ActivityIndicator,
   Animated,
   BackHandler,
   Platform,
@@ -201,11 +202,27 @@ export default function Shell() {
   );
   const staff = validator || Boolean(assignments.result?.pagination?.total);
 
-  if (auth.loading || !auth.user)
+  if (auth.loading)
     return (
       <Page title="VENTI">
         <ResourceState loading error="" retry={() => {}} />
       </Page>
+    );
+
+  // Sin sesión activa evita montar <Slot /> o contenedores con scroll mientras reemplaza por /login.
+  if (!auth.user)
+    return (
+      <Animated.View
+        style={{
+          flex: 1,
+          backgroundColor: animatedColors.bg,
+          justifyContent: "center",
+          alignItems: "center",
+          padding: 24,
+        }}
+      >
+        <ActivityIndicator accessibilityLabel="Redirigiendo al inicio de sesión" color={colors.accent} />
+      </Animated.View>
     );
 
   const desktop = width >= 900;
