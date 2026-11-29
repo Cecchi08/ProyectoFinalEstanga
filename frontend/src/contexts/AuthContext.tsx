@@ -57,8 +57,8 @@ export function AuthProvider({ children }: PropsWithChildren) {
   const userId = session?.user.id ?? null;
 
   const roles = useMemo(
-    () => access?.roles ?? session?.roles ?? [],
-    [access?.roles, session?.roles],
+    () => (session?.user ? (access?.roles ?? session.roles ?? []) : []),
+    [session, access?.roles],
   );
   // Referencia síncrona de roles para evitar closures obsoletos cuando `applyAccess` y `setActiveRole`
   // se invocan dentro del mismo ciclo de ejecución.
@@ -66,8 +66,8 @@ export function AuthProvider({ children }: PropsWithChildren) {
   rolesRef.current = roles;
 
   const permissions = useMemo(
-    () => access?.permissions ?? [],
-    [access?.permissions],
+    () => (session?.user ? (access?.permissions ?? []) : []),
+    [session, access?.permissions],
   );
   const activeRole: Role = useMemo(
     () => resolveActiveRole(roles, preferredRole),
@@ -116,6 +116,16 @@ export function AuthProvider({ children }: PropsWithChildren) {
   useEffect(() => {
     api.onSession = (nextSession) => {
       setSessionScope(nextSession?.user.id ?? null);
+      if (!nextSession) {
+        // Invalida permisos, roles y consultas /auth/me en vuelo en el mismo commit de cierre de sesión.
+        sequence.current++;
+        rolesRef.current = [];
+        setAccess(null);
+        setPreferredRole(null);
+        setAccessError("");
+        setAccessLoading(false);
+        setError("");
+      }
       setSession(nextSession);
     };
     api

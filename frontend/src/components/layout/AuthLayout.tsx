@@ -1,7 +1,9 @@
 // Layout contenedor para pantallas de autenticación con identidad visual Venti y botón flotante de retorno.
 import { Slot, router, usePathname } from "expo-router";
-import { Animated, Platform, Pressable, Text } from "react-native";
+import { useEffect } from "react";
+import { Animated, BackHandler, Platform, Pressable, Text } from "react-native";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
+import { useAuth } from "../../contexts/AuthContext";
 import { useKeyboardState } from "../../hooks/useKeyboardState";
 import { colors, radius, shadows, ThemeToggle } from "../ui";
 import { animatedColors, useThemeMode } from "../ui/themeMode";
@@ -10,12 +12,26 @@ import { VentiLogo } from "../ui/logo";
 
 export default function AuthLayout() {
   useThemeMode();
+  const auth = useAuth();
   const path = usePathname();
   const insets = useSafeAreaInsets();
   const { keyboardVisible } = useKeyboardState();
   // Mostrar botón volver flotante en pantallas secundarias de autenticación (oculto mientras el teclado esté abierto)
   const isRootAuth = path === "/login" || path === "/(auth)/login";
   const canReturn = !isRootAuth && (Platform.OS === "web" || !keyboardVisible);
+
+  // Evita que el botón físico Atrás en Android vuelva a rutas privadas tras cerrar sesión.
+  useEffect(() => {
+    if (Platform.OS === "web" || !isRootAuth || auth.user) return;
+    const sub = BackHandler.addEventListener("hardwareBackPress", () => {
+      if (router.canGoBack()) {
+        BackHandler.exitApp();
+        return true;
+      }
+      return false;
+    });
+    return () => sub.remove();
+  }, [isRootAuth, auth.user]);
 
   return (
     <Animated.View style={{ flex: 1, backgroundColor: animatedColors.bg }}>

@@ -1469,24 +1469,37 @@ export function Pager({
 
 export function useAction() {
   const lock = useRef(false);
+  const mounted = useRef(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   const run = useCallback(async (action: () => Promise<void>) => {
     if (lock.current) return;
     lock.current = true;
-    setBusy(true);
-    setError("");
-    setMessage("");
+    if (mounted.current) {
+      setBusy(true);
+      setError("");
+      setMessage("");
+    }
     try {
       await action();
     } catch (e) {
-      setError(
-        e instanceof Error ? e.message : "No se pudo completar la operación.",
-      );
+      if (mounted.current) {
+        setError(
+          e instanceof Error ? e.message : "No se pudo completar la operación.",
+        );
+      }
     } finally {
       lock.current = false;
-      setBusy(false);
+      if (mounted.current) {
+        setBusy(false);
+      }
     }
   }, []);
   return { busy, error, message, setMessage, run };

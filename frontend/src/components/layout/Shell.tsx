@@ -1,5 +1,5 @@
 // Estructura y contenedor principal de la aplicación Venti con navegación lateral unificada.
-import { Redirect, Slot, router, usePathname } from "expo-router";
+import { Slot, router, usePathname } from "expo-router";
 import { useEffect, useState, type PropsWithChildren, type ReactNode } from "react";
 import {
   Animated,
@@ -153,11 +153,28 @@ export default function Shell() {
   const { width } = useWindowDimensions();
   const path = usePathname();
   const [drawerOpen, setDrawerOpen] = useState(false);
+  // Todos los hooks deben ejecutarse de forma incondicional antes de cualquier retorno temprano.
+  const insets = useSafeAreaInsets();
+  const { keyboardVisible } = useKeyboardState();
 
   // Cerrar el menú lateral al cambiar de pantalla.
   useEffect(() => {
     setDrawerOpen(false);
   }, [path]);
+
+  // Al cerrar sesión o acceder sin usuario autenticado, limpia la pila nativa y reemplaza por /login.
+  useEffect(() => {
+    if (auth.loading || auth.user) return;
+    setDrawerOpen(false);
+    try {
+      if (Platform.OS !== "web" && router.canDismiss()) {
+        router.dismissAll();
+      }
+    } catch {
+      // Si el stack ya está vacío, continúa directamente con el reemplazo de ruta.
+    }
+    router.replace("/login");
+  }, [auth.loading, auth.user, path]);
 
   // Manejo de la tecla Escape en web y botón atrás en Android para cerrar el menú lateral.
   useEffect(() => {
@@ -184,20 +201,17 @@ export default function Shell() {
   );
   const staff = validator || Boolean(assignments.result?.pagination?.total);
 
-  if (auth.loading)
+  if (auth.loading || !auth.user)
     return (
       <Page title="VENTI">
         <ResourceState loading error="" retry={() => {}} />
       </Page>
     );
-  if (!auth.user) return <Redirect href="/login" />;
 
   const desktop = width >= 900;
   const activeRole = auth.activeRole;
   const assignableRoles: Role[] = auth.roles.filter((r) => r !== "GUEST");
   const links = linksForRole(activeRole, staff);
-  const insets = useSafeAreaInsets();
-  const { keyboardVisible } = useKeyboardState();
 
   // Rutas raíz donde no se debe mostrar el botón flotante de retorno.
   // /notifications permite retornar fluidamente a la pantalla desde donde se abrió la campana.

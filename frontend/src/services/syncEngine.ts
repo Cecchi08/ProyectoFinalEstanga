@@ -316,7 +316,8 @@ export function setSessionScope(userId: string | null): void {
   knownVersions = {};
   resourceCache.clear();
   for (const key of Object.keys(domainBumps)) delete domainBumps[key];
-  if (totalSubscribers() > 0) void syncNow();
+  // Al cerrar sesión (`userId === null`) no dispara una sincronización anónima inmediata mientras las pantallas se desmontan.
+  if (userId && totalSubscribers() > 0) void syncNow();
 }
 
 export function subscribeDomains(domains: readonly SyncDomain[], listener: DomainListener): () => void {

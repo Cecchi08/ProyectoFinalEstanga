@@ -51,6 +51,7 @@ const statusMessage = (status: number) => {
 export class HttpClient {
   private session: Session | null = null;
   private refreshFlight: Promise<Session> | null = null;
+  private logoutFlight: Promise<void> | null = null;
   private revision = 0;
   private writes: Promise<void> = Promise.resolve();
   onSession: (session: Session | null) => void = () => {};
@@ -81,9 +82,12 @@ export class HttpClient {
       .then(() =>
         refreshToken
           ? this.storage.set("venti.refresh", refreshToken)
-          : this.storage.remove("venti.refresh"),
+          : Promise.resolve(this.storage.remove("venti.refresh")).catch(() => {}),
       );
     return this.writes;
+  }
+  hasSession(): boolean {
+    return Boolean(this.session?.user?.id);
   }
   async accept(session: Session) {
     const revision = ++this.revision;
@@ -100,8 +104,9 @@ export class HttpClient {
   async clear() {
     this.revision++;
     this.session = null;
-    this.onSession(null);
+    this.refreshFlight = null;
     await this.persist(null);
+    this.onSession(null);
   }
   async restore() {
     const token = await this.storage.get("venti.refresh");
@@ -149,14 +154,28 @@ export class HttpClient {
     return flight;
   }
   async logout() {
-    const token = this.session?.refreshToken;
-    await this.clear();
-    if (token)
-      await this.request("/auth/logout", {
-        method: "POST",
-        body: { refreshToken: token },
-        auth: false,
-      });
+    if (this.logoutFlight) return this.logoutFlight;
+    const flight = (async () => {
+      const token = this.session?.refreshToken;
+      // Limpia primero el estado y almacenamiento local para garantizar cierre offline e inmediato.
+      await this.clear();
+      if (!token) return;
+      try {
+        await this.request("/auth/logout", {
+          method: "POST",
+          body: { refreshToken: token },
+          auth: false,
+        });
+      } catch {
+        // La revocación remota es best-effort; un fallo de red o 5xx no bloquea el cierre local.
+      }
+    })();
+    this.logoutFlight = flight;
+    try {
+      await flight;
+    } finally {
+      if (this.logoutFlight === flight) this.logoutFlight = null;
+    }
   }
   // Ejecuta una petición HTTP al backend, adjunta Bearer token, sincroniza reloj y reintenta tras refresh si da 401.
   async request<T>(
@@ -165,6 +184,7 @@ export class HttpClient {
     retry = true,
   ): Promise<Envelope<T>> {
     // Omite el token cuando auth === false (endpoints públicos).
+    const requestRevision = this.revision;
     const token =
       options.auth === false ? undefined : this.session?.accessToken;
     const userId = this.session?.user.id;
@@ -194,7 +214,7 @@ export class HttpClient {
     }
     // Si expiró el access token (401), intenta renovarlo una sola vez y reintenta la petición.
     if (response.status === 401 && token && retry) {
-      if (this.session?.user.id !== userId)
+      if (requestRevision !== this.revision || this.session?.user.id !== userId)
         throw new ApiError(
           "SESSION_CHANGED",
           "La sesión cambió. Volvé a intentar.",
